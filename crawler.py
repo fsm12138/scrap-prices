@@ -19,7 +19,20 @@ SCRAP_RULES_ZGFEIPIN = [
     ("黄板纸箱(A级)", r"黄板纸[^\d]{0,12}(\d(?:\.\d{1,2})?)", 1, 0.2, 2.5),
 ]
 
-# 长江有色金属网手机版现货目标品种
+# 生意社现期表（https://www.100ppi.com/sf/）目标金属现货品种
+PPI_SPOT_TARGETS = {
+    "铜": ("铜现货", "生意社现期表 · 铜"),
+    "铝": ("铝现货", "生意社现期表 · 铝"),
+    "锌": ("锌现货", "生意社现期表 · 锌"),
+    "铅": ("铅现货", "生意社现期表 · 铅"),
+    "镍": ("镍现货", "生意社现期表 · 镍"),
+    "锡": ("锡现货", "生意社现期表 · 锡"),
+    "不锈钢": ("不锈钢现货", "生意社现期表 · 不锈钢"),
+    "螺纹钢": ("螺纹钢现货", "生意社现期表 · 螺纹钢"),
+    "热轧卷板": ("热轧卷板现货", "生意社现期表 · 热轧卷板"),
+}
+
+# 长江有色金属网手机版现货目标品种（备用/补充）
 CCMN_SPOT_TARGETS = [
     ("1#铜", "长江现货 1#铜", "铜"),
     ("A00铝", "长江现货 A00铝", "铝"),
@@ -60,6 +73,78 @@ def extract_by_rules(url, rules):
     except Exception as e:
         print(f"废品抓取失败 {url}: {e}")
     return found
+
+
+def parse_100ppi_spot_from_html(html, today_iso, prev_spot_map=None):
+    prev_spot_map = prev_spot_map or {}
+    soup = BeautifulSoup(html, "html.parser")
+    full_text = re.sub(r"\s+", " ", soup.get_text(" "))
+    qdate = today_iso
+    m_date = re.search(r"(20\d{2})年(\d{1,2})月(\d{1,2})日", full_text)
+    if m_date:
+        y, mo, d = int(m_date.group(1)), int(m_date.group(2)), int(m_date.group(3))
+        qdate = f"{y:04d}-{mo:02d}-{d:02d}"
+
+    results = []
+    seen = set()
+    for tr in soup.find_all("tr"):
+        cells = [re.sub(r"\s+", "", td.get_text()) for td in tr.find_all(["td", "th"])]
+        if len(cells) < 2:
+            continue
+        commodity = cells[0]
+        if commodity not in PPI_SPOT_TARGETS or commodity in seen:
+            continue
+        spot_str = cells[1].replace(",", "")
+        m_num = re.match(r"^(\d+(?:\.\d+)?)$", spot_str)
+        if not m_num:
+            continue
+        spot_val = round(float(m_num.group(1)), 2)
+        if spot_val <= 0:
+            continue
+
+        display_name, spec = PPI_SPOT_TARGETS[commodity]
+        prev_entry = prev_spot_map.get(display_name)
+        if prev_entry and isinstance(prev_entry, dict):
+            if prev_entry.get("date") != qdate and isinstance(prev_entry.get("avg"), (int, float)):
+                prev_val = round(float(prev_entry["avg"]), 2)
+            elif isinstance(prev_entry.get("prev"), (int, float)):
+                prev_val = round(float(prev_entry["prev"]), 2)
+            else:
+                prev_val = spot_val
+        else:
+            prev_val = spot_val
+        chg = round(spot_val - prev_val, 2)
+
+        results.append({
+            "cat": "有色现货",
+            "name": display_name,
+            "spec": spec,
+            "low": spot_val,
+            "high": spot_val,
+            "avg": spot_val,
+            "prev": prev_val,
+            "chg": chg,
+            "unit": "元/吨",
+            "date": qdate,
+        })
+        seen.add(commodity)
+    return results
+
+
+def fetch_100ppi_spot(today_iso, prev_spot_map=None):
+    url = "https://www.100ppi.com/sf/"
+    try:
+        resp = requests.get(url, headers=HEADERS, timeout=20)
+        resp.encoding = resp.apparent_encoding or "utf-8"
+        title_m = re.search(r"<title[^>]*>(.*?)</title>", resp.text, re.I | re.S)
+        title = re.sub(r"\s+", " ", title_m.group(1)).strip() if title_m else ""
+        print(f"生意社状态: HTTP {resp.status_code}, 长度 {len(resp.text)}, 标题: {title[:40]}")
+        items = parse_100ppi_spot_from_html(resp.text, today_iso, prev_spot_map)
+        print(f"生意社现货抓取到 {len(items)} 项")
+        return items
+    except Exception as e:
+        print(f"生意社现货抓取失败 {url}: {e}")
+        return []
 
 
 def parse_ccmn_spot_from_text(text, today_iso):
@@ -132,6 +217,9 @@ def fetch_ccmn_spot(today_iso):
     try:
         resp = requests.get(url, headers=HEADERS, timeout=15)
         resp.encoding = resp.apparent_encoding or "utf-8"
+        title_m = re.search(r"<title[^>]*>(.*?)</title>", resp.text, re.I | re.S)
+        title = re.sub(r"\s+", " ", title_m.group(1)).strip() if title_m else ""
+        print(f"长江现货状态: HTTP {resp.status_code}, 长度 {len(resp.text)}, 标题: {title[:40]}")
         soup = BeautifulSoup(resp.text, "html.parser")
         text = re.sub(r"\s+", " ", soup.get_text(" "))
         items = parse_ccmn_spot_from_text(text, today_iso)
@@ -212,6 +300,10 @@ def main():
     store.setdefault("futures", [])
     store.setdefault("spot", [])
 
+    prev_spot_map = {
+        it["name"]: it for it in store["spot"] if isinstance(it, dict) and "name" in it
+    }
+
     # 1. 废品回收参考价（元/斤）
     latest_scrap = extract_by_rules("https://www.zgfeipin.cn/", SCRAP_RULES_ZGFEIPIN)
     for item_name, _, _, min_v, max_v in SCRAP_RULES_ZGFEIPIN:
@@ -219,11 +311,16 @@ def main():
             old_val = store["prices"][item_name]
             if not isinstance(old_val, (int, float)) or not (min_v <= old_val <= max_v):
                 del store["prices"][item_name]
-
     store["prices"].update(latest_scrap)
 
-    # 2. 长江有色金属现货（元/吨）
-    spot_items = fetch_ccmn_spot(today)
+    # 2. 国内金属现货（主源：生意社现期表；补充/备用：长江有色）
+    spot_items = fetch_100ppi_spot(today, prev_spot_map)
+    ccmn_items = fetch_ccmn_spot(today)
+    if ccmn_items:
+        seen_names = {it["name"] for it in spot_items}
+        for it in ccmn_items:
+            if it["name"] not in seen_names:
+                spot_items.append(it)
     if spot_items:
         store["spot"] = spot_items
 
