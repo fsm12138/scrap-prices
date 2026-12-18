@@ -127,6 +127,8 @@
       <option value="不锈钢">不锈钢</option>
       <option value="废铁">废铁</option>
       <option value="废锌">废锌</option>
+      <option value="有色现货">有色现货</option>
+      <option value="金属期货">金属期货</option>
     </select>
     <button class="btn primary" id="btnRefresh" onclick="refreshData()">🔄 刷新最新数据</button>
     <button class="btn" onclick="showAbout()">ℹ️ 说明</button>
@@ -313,6 +315,7 @@ function genHistory(base, seed){
   }
   return arr;
 }
+let MARKET_ITEMS = [];
 const HIST_CACHE = {};
 function getHistory(name, base){
   const key = name + "|" + Math.round(base * 100);
@@ -424,9 +427,35 @@ function renderGrades(){
   const tbody = document.querySelector("#gradeTable tbody");
   tbody.innerHTML = "";
 
-  const list = catFilter === "全部" ? ITEMS : ITEMS.filter(i => i.cat === catFilter);
+  const marketRows = MARKET_ITEMS.filter(m => catFilter === "全部" || m.cat === catFilter);
+  const scrapRows = (catFilter === "有色现货" || catFilter === "金属期货")
+    ? []
+    : (catFilter === "全部" ? ITEMS : ITEMS.filter(i => i.cat === catFilter));
 
-  list.forEach(g => {
+  marketRows.forEach(m => {
+    const tr = document.createElement("tr");
+    const tagCls = m.cat === "金属期货" ? "grade-tag hot" : "grade-tag";
+    const rowDate = m.date || DATE_TODAY;
+    const low = typeof m.low === "number" ? m.low : m.avg;
+    const high = typeof m.high === "number" ? m.high : m.avg;
+    const prev = typeof m.prev === "number" ? m.prev : m.avg;
+    const chg = typeof m.chg === "number" ? m.chg : 0;
+    tr.innerHTML = `
+      <td><span class="${tagCls}">${m.cat}</span></td>
+      <td>${m.name}</td>
+      <td style="color:var(--text-dim)">${m.spec || "—"}</td>
+      <td class="num">${fmtNum(low)}-${fmtNum(high)}</td>
+      <td class="num" style="font-weight:700">${fmtNum(m.avg)}</td>
+      <td class="num" style="color:var(--text-dim)">${fmtNum(prev)}</td>
+      <td class="num ${chgClass(chg)}">${chgText(chg)}</td>
+      <td style="color:var(--text-dim)">${m.unit || "元/吨"}</td>
+      <td style="color:var(--text-dim)">${rowDate}</td>
+      <td style="color:var(--text-dim);font-size:11px">实时行情</td>
+    `;
+    tbody.appendChild(tr);
+  });
+
+  scrapRows.forEach(g => {
     const avgBase = g.base * factor;
     const spread = g.spread * factor;
     const { todayAvg, prevAvg, chg } = calcPrevAndChg(g.name, avgBase);
@@ -535,9 +564,13 @@ async function refreshData() {
         }
       });
     }
+    const futures = Array.isArray(data.futures) ? data.futures : [];
+    const spot = Array.isArray(data.spot) ? data.spot : [];
+    MARKET_ITEMS = [...futures, ...spot];
     Object.keys(HIST_CACHE).forEach(k => delete HIST_CACHE[k]);
     renderAll();
-    setRefreshTime(`在线实时数据 · 最近更新：${data.updated || DATE_TODAY}`);
+    const extra = (futures.length || spot.length) ? `（期货 ${futures.length} 项 · 现货 ${spot.length} 项）` : "";
+    setRefreshTime(`在线实时数据 · 最近更新：${data.updated || DATE_TODAY}${extra}`);
   } catch (e) {
     document.getElementById("notice").style.display = "block";
     setRefreshTime(`暂无最新在线数据，当前显示基准数据（${DATE_TODAY}）`);
