@@ -5,8 +5,44 @@ import requests
 from bs4 import BeautifulSoup
 
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    )
 }
+
+# 废品回收价抓取规则：(品名, 正则, 除数, 最小合理值, 最大合理值)
+SCRAP_RULES_ZGFEIPIN = [
+    ("光亮紫铜线", r"光亮铜[^\d]{0,12}(\d{2}(?:\.\d{1,2})?)", 1, 20.0, 80.0),
+    ("黄铜统货", r"黄铜[^\d]{0,12}(\d{2}(?:\.\d{1,2})?)", 1, 10.0, 50.0),
+    ("重废/钢筋头", r"重废[^\d]{0,12}(\d(?:\.\d{1,2})?)", 1, 0.5, 5.0),
+    ("黄板纸箱(A级)", r"黄板纸[^\d]{0,12}(\d(?:\.\d{1,2})?)", 1, 0.2, 2.5),
+]
+
+# 长江有色金属网手机版现货目标品种
+CCMN_SPOT_TARGETS = [
+    ("1#铜", "长江现货 1#铜", "铜"),
+    ("A00铝", "长江现货 A00铝", "铝"),
+    ("0#锌", "长江现货 0#锌", "锌"),
+    ("1#铅", "长江现货 1#铅", "铅"),
+    ("1#镍", "长江现货 1#镍", "镍"),
+    ("1#锡", "长江现货 1#锡", "锡"),
+    ("铝合金ADC12", "长江现货 铝合金ADC12", "铝合金"),
+    ("压铸锌合金锭", "长江现货 压铸锌合金锭", "锌合金"),
+]
+
+# 新浪财经国内期货主力连续合约（上期所 SHFE）
+SINA_FUTURES_SYMBOLS = [
+    ("nf_CU0", "沪铜主力", "上期所主力"),
+    ("nf_AL0", "沪铝主力", "上期所主力"),
+    ("nf_ZN0", "沪锌主力", "上期所主力"),
+    ("nf_PB0", "沪铅主力", "上期所主力"),
+    ("nf_NI0", "沪镍主力", "上期所主力"),
+    ("nf_SN0", "沪锡主力", "上期所主力"),
+    ("nf_SS0", "不锈钢主力", "上期所主力"),
+    ("nf_RB0", "螺纹钢主力", "上期所主力"),
+]
+
 
 def extract_by_rules(url, rules):
     found = {}
@@ -15,49 +51,203 @@ def extract_by_rules(url, rules):
         resp.encoding = resp.apparent_encoding
         soup = BeautifulSoup(resp.text, "html.parser")
         text = re.sub(r"\s+", " ", soup.get_text(" "))
-        for item_name, pattern, divisor in rules:
+        for item_name, pattern, divisor, min_v, max_v in rules:
             m = re.search(pattern, text)
             if m:
                 val = round(float(m.group(1)) / divisor, 2)
-                if 0 < val < 500:
+                if min_v <= val <= max_v:
                     found[item_name] = val
     except Exception as e:
-        print(f"抓取失败 {url}: {e}")
+        print(f"废品抓取失败 {url}: {e}")
     return found
+
+
+def parse_ccmn_spot_from_text(text, today_iso):
+    results = []
+    year = today_iso[:4]
+    for keyword, display_name, spec in CCMN_SPOT_TARGETS:
+        esc = re.escape(keyword)
+        pat_spaced = (
+            rf"长江现货\s*{esc}\s*(\d{{2}}-\d{{2}})\s*"
+            rf"(\d{{3,6}}(?:\.\d+)?)-(\d{{3,6}}(?:\.\d+)?)\s+"
+            rf"(\d{{3,6}}(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)"
+        )
+        m = re.search(pat_spaced, text)
+        low = high = avg = chg = None
+        qdate = today_iso
+        if m:
+            mm_dd = m.group(1)
+            qdate = f"{year}-{mm_dd}"
+            low = float(m.group(2))
+            high = float(m.group(3))
+            avg = float(m.group(4))
+            chg = float(m.group(5))
+        else:
+            pat_tight = (
+                rf"长江现货\s*{esc}\s*(\d{{2}}-\d{{2}})\s*"
+                rf"(\d{{3,6}})-(\d+)"
+            )
+            m2 = re.search(pat_tight, text)
+            if m2:
+                mm_dd = m2.group(1)
+                qdate = f"{year}-{mm_dd}"
+                low_str = m2.group(2)
+                low_val = float(low_str)
+                right_digits = m2.group(3)
+                for h_len in (len(low_str), len(low_str) + 1, len(low_str) - 1):
+                    if 3 <= h_len <= len(right_digits):
+                        cand_high = float(right_digits[:h_len])
+                        if low_val <= cand_high <= low_val * 1.3:
+                            expected_avg = int(round((low_val + cand_high) / 2))
+                            avg_str = str(expected_avg)
+                            tail = right_digits[h_len:]
+                            if tail.startswith(avg_str):
+                                low = low_val
+                                high = cand_high
+                                avg = float(expected_avg)
+                                rest = tail[len(avg_str):]
+                                m_chg = re.match(r"^(-?\d+(?:\.\d+)?)", rest)
+                                chg = float(m_chg.group(1)) if m_chg else 0.0
+                                break
+
+        if avg is not None and low is not None and high is not None:
+            prev = round(avg - chg, 2)
+            results.append({
+                "cat": "有色现货",
+                "name": display_name,
+                "spec": f"长江有色现货 · {spec}",
+                "low": round(low, 2),
+                "high": round(high, 2),
+                "avg": round(avg, 2),
+                "prev": prev,
+                "chg": round(chg, 2),
+                "unit": "元/吨",
+                "date": qdate,
+            })
+    return results
+
+
+def fetch_ccmn_spot(today_iso):
+    url = "https://m.ccmn.cn/mhangqing/"
+    try:
+        resp = requests.get(url, headers=HEADERS, timeout=15)
+        resp.encoding = resp.apparent_encoding or "utf-8"
+        soup = BeautifulSoup(resp.text, "html.parser")
+        text = re.sub(r"\s+", " ", soup.get_text(" "))
+        items = parse_ccmn_spot_from_text(text, today_iso)
+        print(f"长江现货抓取到 {len(items)} 项")
+        return items
+    except Exception as e:
+        print(f"长江现货抓取失败 {url}: {e}")
+        return []
+
+
+def fetch_sina_futures(today_iso):
+    codes = ",".join(sym for sym, _, _ in SINA_FUTURES_SYMBOLS)
+    url = f"https://hq.sinajs.cn/list={codes}"
+    headers = dict(HEADERS)
+    headers["Referer"] = "https://finance.sina.com.cn"
+    symbol_map = {sym: (name, market) for sym, name, market in SINA_FUTURES_SYMBOLS}
+    results = []
+    try:
+        resp = requests.get(url, headers=headers, timeout=15)
+        resp.encoding = "gbk"
+        for line in resp.text.splitlines():
+            m = re.match(r'var\s+hq_str_(\w+)="([^"]*)";', line.strip())
+            if not m:
+                continue
+            sym, payload = m.group(1), m.group(2)
+            if sym not in symbol_map or not payload:
+                continue
+            parts = payload.split(",")
+            if len(parts) < 18:
+                continue
+            name, market = symbol_map[sym]
+            try:
+                open_p = float(parts[2]) if parts[2] else 0.0
+                high_p = float(parts[3]) if parts[3] else 0.0
+                low_p = float(parts[4]) if parts[4] else 0.0
+                last_p = float(parts[8]) if parts[8] else 0.0
+                prev_settle = float(parts[10]) if parts[10] else 0.0
+                qdate = parts[17].strip() if len(parts) > 17 and parts[17].strip() else today_iso
+            except ValueError:
+                continue
+            if last_p <= 0:
+                continue
+            if prev_settle <= 0:
+                prev_settle = open_p if open_p > 0 else last_p
+            chg = round(last_p - prev_settle, 2)
+            if low_p <= 0:
+                low_p = last_p
+            if high_p <= 0:
+                high_p = last_p
+            results.append({
+                "cat": "金属期货",
+                "name": name,
+                "spec": f"{market}（新浪财经）",
+                "low": round(low_p, 2),
+                "high": round(high_p, 2),
+                "avg": round(last_p, 2),
+                "prev": round(prev_settle, 2),
+                "chg": chg,
+                "unit": "元/吨",
+                "date": qdate,
+            })
+        print(f"国内金属期货抓取到 {len(results)} 项")
+    except Exception as e:
+        print(f"新浪期货抓取失败 {url}: {e}")
+    return results
+
 
 def main():
     today = datetime.date.today().isoformat()
-    # 读取已有历史数据
     try:
         with open("data.json", "r", encoding="utf-8") as f:
             store = json.load(f)
     except FileNotFoundError:
-        store = {"updated": today, "prices": {}, "history": {}}
+        store = {"updated": today, "prices": {}, "history": {}, "futures": [], "spot": []}
 
-    latest = {}
-    # 1. 中国废品回收网（单位：元/斤，divisor=1）
-    latest.update(extract_by_rules("https://www.zgfeipin.cn/", [
-        ("光亮紫铜线", r"光亮铜[^\d]{0,15}(\d{2}(?:\.\d{1,2})?)", 1),
-        ("黄铜统货", r"黄铜[^\d]{0,15}(\d{2}(?:\.\d{1,2})?)", 1),
-        ("重废/钢筋头", r"重废[^\d]{0,15}(\d(?:\.\d{1,2})?)", 1),
-        ("黄板纸箱(A级)", r"黄板纸[^\d]{0,15}(\d(?:\.\d{1,2})?)", 1),
-    ]))
-    # 2. 长江有色（单位通常是 元/吨，divisor=2000 换算为 元/斤）
-    latest.update(extract_by_rules("https://www.ccmn.cn/", [
-        ("304回炉边料", r"304[^\d]{0,20}(\d{4,5}(?:\.\d{1,2})?)", 2000),
-        ("锌合金3#料", r"锌合金3#[^\d]{0,20}(\d{4,5}(?:\.\d{1,2})?)", 2000),
-    ]))
+    store.setdefault("prices", {})
+    store.setdefault("history", {})
+    store.setdefault("futures", [])
+    store.setdefault("spot", [])
 
-    # 更新最新价与 30 天历史
-    store["prices"].update(latest)
+    # 1. 废品回收参考价（元/斤）
+    latest_scrap = extract_by_rules("https://www.zgfeipin.cn/", SCRAP_RULES_ZGFEIPIN)
+    for item_name, _, _, min_v, max_v in SCRAP_RULES_ZGFEIPIN:
+        if item_name in store["prices"]:
+            old_val = store["prices"][item_name]
+            if not isinstance(old_val, (int, float)) or not (min_v <= old_val <= max_v):
+                del store["prices"][item_name]
+
+    store["prices"].update(latest_scrap)
+
+    # 2. 长江有色金属现货（元/吨）
+    spot_items = fetch_ccmn_spot(today)
+    if spot_items:
+        store["spot"] = spot_items
+
+    # 3. 国内金属期货主力（上期所，元/吨）
+    futures_items = fetch_sina_futures(today)
+    if futures_items:
+        store["futures"] = futures_items
+
     store["updated"] = today
-    store["history"][today] = dict(store["prices"])
+    hist_entry = dict(store["prices"])
+    for it in store["spot"] + store["futures"]:
+        hist_entry[it["name"]] = it["avg"]
+    store["history"][today] = hist_entry
     keep_dates = sorted(store["history"].keys())[-30:]
     store["history"] = {d: store["history"][d] for d in keep_dates}
 
     with open("data.json", "w", encoding="utf-8") as f:
         json.dump(store, f, ensure_ascii=False, indent=2)
-    print(f"[{today}] 本次更新 {len(latest)} 项")
+
+    print(
+        f"[{today}] 完成：废品更新 {len(latest_scrap)} 项，"
+        f"现货 {len(store['spot'])} 项，期货 {len(store['futures'])} 项"
+    )
+
 
 if __name__ == "__main__":
     main()
