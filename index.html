@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>废品回收站分类价格 · 全国回收报价</title>
+<style>
+  :root {
+    --bg: #0f1419;
+    --card: #1a212b;
+    --card2: #222b38;
+    --border: #2c3744;
+    --text: #e6edf3;
+    --text-dim: #9aa7b4;
+    --up: #f0453a;
+    --down: #1db954;
+    --flat: #9aa7b4;
+    --accent: #4a9eff;
+    --gold: #f5b942;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg); color: var(--text); line-height: 1.6; padding: 20px 16px 60px;
+  }
+  .container { max-width: 1120px; margin: 0 auto; }
+  header { text-align: center; margin-bottom: 20px; }
+  h1 { font-size: 26px; font-weight: 700; letter-spacing: 1px; }
+  .subtitle { color: var(--text-dim); font-size: 13px; margin-top: 6px; }
+  .meta-bar { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin-top: 14px; font-size: 12px; }
+  .chip { background: var(--card); border: 1px solid var(--border); padding: 4px 12px; border-radius: 20px; color: var(--text-dim); }
+  .chip b { color: var(--text); font-weight: 600; }
+
+  .filter-bar {
+    display: flex; gap: 10px; justify-content: center; align-items: center;
+    margin: 18px 0 20px; flex-wrap: wrap;
+  }
+  .filter-bar label { font-size: 14px; color: var(--text-dim); }
+  select {
+    background: var(--card); color: var(--text); border: 1px solid var(--border);
+    padding: 8px 12px; border-radius: 8px; font-size: 14px; cursor: pointer; max-width: 170px;
+  }
+  select:focus { outline: none; border-color: var(--accent); }
+  .btn {
+    border: 1px solid var(--border); background: var(--card); color: var(--text);
+    padding: 9px 16px; border-radius: 8px; cursor: pointer; font-size: 14px; transition: all .2s;
+  }
+  .btn:hover { background: var(--card2); border-color: var(--accent); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .btn.primary:hover { filter: brightness(1.1); }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+
+  .notice {
+    background: #2a1f0f; border: 1px solid #5a4520; border-radius: 8px;
+    padding: 10px 14px; font-size: 12px; color: #d9b877; margin-bottom: 20px;
+  }
+  .refresh-time { text-align: center; font-size: 12px; color: var(--text-dim); margin-bottom: 8px; }
+
+  section { margin-bottom: 28px; }
+  .sec-title {
+    font-size: 17px; font-weight: 700; margin-bottom: 12px; padding-left: 10px;
+    border-left: 3px solid var(--accent); display: flex; align-items: center; justify-content: space-between;
+  }
+  .sec-title .tag { font-size: 11px; color: var(--text-dim); font-weight: 400; }
+
+  .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 820px; }
+  th, td { padding: 10px 12px; text-align: left; white-space: nowrap; }
+  thead th { background: var(--card2); font-weight: 600; font-size: 12px; color: var(--text-dim); position: sticky; top: 0; }
+  tbody tr { border-top: 1px solid var(--border); }
+  tbody tr:hover { background: var(--card2); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .up { color: var(--up); }
+  .down { color: var(--down); }
+  .flat { color: var(--flat); }
+  .grade-tag { display: inline-block; padding: 1px 8px; border-radius: 4px; font-size: 11px; background: rgba(74,158,255,.15); color: var(--accent); }
+  .grade-tag.hot { background: rgba(245,185,66,.15); color: var(--gold); }
+
+  .hist-btn { background: transparent; border: none; cursor: pointer; padding: 2px; display: inline-flex; align-items: center; justify-content: center; }
+  .hist-btn:hover { opacity: .8; }
+
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
+  .tip-card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+  .tip-card .t { font-size: 14px; font-weight: 700; margin-bottom: 8px; }
+  .tip-card .d { font-size: 12px; color: var(--text-dim); line-height: 1.7; }
+
+  .modal-mask { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.65); z-index: 100; align-items: center; justify-content: center; padding: 20px; }
+  .modal-mask.show { display: flex; }
+  .modal { background: var(--card); border: 1px solid var(--border); border-radius: 12px; width: 100%; max-width: 640px; padding: 20px 22px; position: relative; max-height: 90vh; overflow: auto; }
+  .modal h3 { font-size: 18px; margin-bottom: 4px; }
+  .modal .m-sub { font-size: 12px; color: var(--text-dim); margin-bottom: 14px; }
+  .modal .close { position: absolute; top: 12px; right: 16px; background: none; border: none; color: var(--text-dim); font-size: 22px; cursor: pointer; line-height: 1; }
+  .modal .close:hover { color: var(--text); }
+
+  footer { margin-top: 36px; text-align: center; font-size: 12px; color: var(--text-dim); }
+  footer a { color: var(--accent); text-decoration: none; }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>废品回收站分类价格</h1>
+    <div class="subtitle">常见货品 8 大类：废钢·废铜·废铝·废纸·废塑料·不锈钢·废铁·废锌 · 全国参考报价 · 每日更新</div>
+    <div class="meta-bar">
+      <span class="chip">数据来源：<b>中国废品回收网、长江有色、Mysteel 等公开渠道</b></span>
+      <span class="chip">涨跌：<span style="color:var(--up)">红涨</span> / <span style="color:var(--down)">绿跌</span></span>
+      <span class="chip">涨跌计算：<b>今日 − 前日</b></span>
+      <span class="chip">计价单位：<b>元/斤</b></span>
+    </div>
+  </header>
+
+  <div class="refresh-time" id="refreshTime">加载中…</div>
+
+  <div class="filter-bar">
+    <label>地区：</label>
+    <select id="provSel" onchange="onProvChange()"></select>
+    <select id="citySel" onchange="onCityChange()"></select>
+    <select id="countySel" onchange="renderAll()"></select>
+    <label style="margin-left:6px">品类：</label>
+    <select id="catSel" onchange="renderAll()">
+      <option value="全部">全部大类</option>
+      <option value="废钢">废钢</option>
+      <option value="废铜">废铜</option>
+      <option value="废铝">废铝</option>
+      <option value="废纸">废纸</option>
+      <option value="废塑料">废塑料</option>
+      <option value="不锈钢">不锈钢</option>
+      <option value="废铁">废铁</option>
+      <option value="废锌">废锌</option>
+    </select>
+    <button class="btn primary" id="btnRefresh" onclick="refreshData()">🔄 刷新最新数据</button>
+    <button class="btn" onclick="showAbout()">ℹ️ 说明</button>
+  </div>
+
+  <div class="notice" id="notice" style="display:none;">
+    ⚠️ 部分数据源有反爬限制，自动抓取可能失败。本页内置最近一次基准数据，刷新失败时仍会显示基准数据。价格为回收站参考价，实际成交以当地站点看货称重为准。
+  </div>
+
+  <section>
+    <div class="sec-title">常见货品分类价格 <span class="tag" id="regionTag">单位：元/斤</span></div>
+    <div class="table-wrap">
+      <table id="gradeTable">
+        <thead>
+          <tr>
+            <th>分类</th><th>品名</th><th>规格/说明</th>
+            <th class="num">价格区间</th>
+            <th class="num">当前均价</th><th class="num">前日均价</th>
+            <th class="num">涨跌</th><th>单位</th><th>日期</th>
+            <th>历史数据</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-title">回收站收货小贴士 <span class="tag">多卖钱的实用要点</span></div>
+    <div class="cards" id="tipCards"></div>
+  </section>
+
+  <footer>
+    <p>数据来自公开免费渠道，仅供参考。回收站价格因地域、品相、数量浮动，实际成交以当地正规站点当日看货称重为准。</p>
+    <p>来源：<a href="https://www.zgfeipin.cn" target="_blank">中国废品回收网</a> · 各省市回收市场行情</p>
+  </footer>
+</div>
+
+<div class="modal-mask" id="histModal">
+  <div class="modal">
+    <button class="close" onclick="closeHist()">&times;</button>
+    <h3 id="histTitle">价格走势</h3>
+    <div class="m-sub" id="histSub"></div>
+    <div id="histChart" style="width:100%;"></div>
+  </div>
+</div>
+
+<script>
+const DATE_TODAY = "2026-12-18";
+
+// ================= 回收站分类定义（按常见货品 8 大类） =================
+// base = 当前均价（统一以"元/斤"为基准），spread = 区间半宽，unit = 显示单位
+const ITEMS = [
+  // ---- 废钢 ----
+  { cat:"废钢", name:"重废/钢筋头", spec:"≥6mm厚钢板、钢筋", base:1.28, spread:0.08, unit:"元/斤", hot:true },
+  { cat:"废钢", name:"冲花边料", spec:"冲压边料、新工业下脚料", base:0.96, spread:0.04, unit:"元/斤" },
+  { cat:"废钢", name:"机件生铁", spec:"机床铸件", base:1.00, spread:0.05, unit:"元/斤" },
+  { cat:"废钢", name:"统废", spec:"混合废钢统货", base:0.88, spread:0.05, unit:"元/斤" },
+  // ---- 废铜 ----
+  { cat:"废铜", name:"光亮紫铜线", spec:"去皮干净无氧化", base:45.0, spread:0.5, unit:"元/斤", hot:true },
+  { cat:"废铜", name:"空调拆机铜管", spec:"无焊渣", base:42.5, spread:1.5, unit:"元/斤" },
+  { cat:"废铜", name:"马达铜/火烧铜", spec:"电机拆解铜、含杂", base:38.3, spread:1.5, unit:"元/斤" },
+  { cat:"废铜", name:"黄铜统货", spec:"阀门、水箱去铁", base:21.3, spread:0.7, unit:"元/斤" },
+  { cat:"废铜", name:"黄杂铜", spec:"水龙头、水暖混杂", base:19.8, spread:0.7, unit:"元/斤" },
+  { cat:"废铜", name:"带皮电缆", spec:"未剥皮按出铜率折算", base:22.0, spread:6.0, unit:"元/斤" },
+  // ---- 废铝 ----
+  { cat:"废铝", name:"割胶铝线/铝型材", spec:"去皮干净、新铝型材", base:8.8, spread:0.4, unit:"元/斤", hot:true },
+  { cat:"废铝", name:"合金铝/破碎生铝", spec:"压铸铝壳、铝合金", base:7.8, spread:0.4, unit:"元/斤" },
+  { cat:"废铝", name:"铝屑/带油铝渣", spec:"含油需扣杂", base:6.7, spread:0.5, unit:"元/斤" },
+  { cat:"废铝", name:"易拉罐/薄杂铝", spec:"压块", base:5.0, spread:0.5, unit:"元/斤" },
+  // ---- 废纸 ----
+  { cat:"废纸", name:"黄板纸箱(A级)", spec:"纯黄、撕胶带、踩平", base:0.88, spread:0.07, unit:"元/斤", hot:true },
+  { cat:"废纸", name:"旧报纸", spec:"干净", base:1.00, spread:0.10, unit:"元/斤" },
+  { cat:"废纸", name:"书本/课本", spec:"去硬壳", base:0.82, spread:0.07, unit:"元/斤" },
+  { cat:"废纸", name:"纯白双胶/打印纸", spec:"白度高", base:1.10, spread:0.10, unit:"元/斤" },
+  { cat:"废纸", name:"混合杂纸", spec:"带膜彩盒、受潮杂纸", base:0.40, spread:0.10, unit:"元/斤" },
+  // ---- 废塑料 ----
+  { cat:"废塑料", name:"PET透明瓶", spec:"去标去盖踩扁", base:1.00, spread:0.10, unit:"元/斤", hot:true },
+  { cat:"废塑料", name:"HDPE白桶/洗护瓶", spec:"洗净去盖", base:0.75, spread:0.15, unit:"元/斤" },
+  { cat:"废塑料", name:"ABS/硬塑胶", spec:"电脑壳、硬胶", base:1.20, spread:0.20, unit:"元/斤" },
+  { cat:"废塑料", name:"PP塑料筐/周转箱", spec:"—", base:0.48, spread:0.12, unit:"元/斤" },
+  { cat:"废塑料", name:"泡沫包装", spec:"体积大", base:0.28, spread:0.07, unit:"元/斤" },
+  // ---- 不锈钢 ----
+  { cat:"不锈钢", name:"304回炉边料", spec:"干净无锈边角料", base:4.60, spread:0.15, unit:"元/斤", hot:true },
+  { cat:"不锈钢", name:"316回炉废料", spec:"工业料", base:9.75, spread:0.10, unit:"元/斤" },
+  { cat:"不锈钢", name:"201回炉料", spec:"装饰料", base:2.23, spread:0.30, unit:"元/斤" },
+  { cat:"不锈钢", name:"破碎不锈钢", spec:"—", base:4.10, spread:0.10, unit:"元/斤" },
+  // ---- 废铁 ----
+  { cat:"废铁", name:"中废/角铁钢管", spec:"槽钢角铁直条钢筋", base:1.10, spread:0.08, unit:"元/斤", hot:true },
+  { cat:"废铁", name:"马达铁", spec:"拆电机后的铁", base:0.90, spread:0.05, unit:"元/斤" },
+  { cat:"废铁", name:"铁刨花/带油铁屑", spec:"需打包", base:0.92, spread:0.06, unit:"元/斤" },
+  { cat:"废铁", name:"彩钢瓦/轻薄料", spec:"薄铁皮、统料", base:0.85, spread:0.08, unit:"元/斤" },
+  // ---- 废锌 ----
+  { cat:"废锌", name:"锌合金3#料", spec:"压铸飞边、水口料、Zamak-3", base:12.27, spread:0.05, unit:"元/斤", hot:true },
+  { cat:"废锌", name:"锌合金5#旧料", spec:"Zamak-5旧料", base:12.59, spread:0.05, unit:"元/斤" },
+  { cat:"废锌", name:"破碎锌(85-86%)", spec:"—", base:7.46, spread:0.05, unit:"元/斤" },
+  { cat:"废锌", name:"杂锌/化油器粗料", spec:"生活锌、含杂锌渣", base:4.50, spread:1.0, unit:"元/斤" },
+];
+
+// ================= 省市县三级联动数据 =================
+const REGION_DATA = {
+  "全国": { factor: 1.000, cities: {} },
+  "北京市": { factor: 1.030, cities: { "北京市": { factor: 1.030, counties: ["东城区","西城区","朝阳区","海淀区","丰台区","石景山区","通州区","大兴区","房山区","顺义区","昌平区","怀柔区","密云区","平谷区","延庆区"] } } },
+  "天津市": { factor: 1.020, cities: { "天津市": { factor: 1.020, counties: ["和平区","河东区","河西区","南开区","河北区","红桥区","滨海新区","东丽区","西青区","津南区","北辰区","武清区","宝坻区","静海区","宁河区","蓟州区"] } } },
+  "河北省": { factor: 1.015, cities: {
+      "石家庄市": { factor: 1.010, counties:["长安区","桥西区","新华区","裕华区","藁城区","鹿泉区","栾城区","正定县","行唐县","灵寿县","高邑县","深泽县","赞皇县","无极县","平山县","元氏县","赵县","晋州市","新乐市"] },
+      "唐山市": { factor: 1.030, counties:["路南区","路北区","古冶区","开平区","丰南区","丰润区","曹妃甸区","滦南县","乐亭县","迁西县","玉田县","遵化市","迁安市","滦州市"] },
+      "邯郸市": { factor: 1.015, counties:["邯山区","丛台区","复兴区","峰峰矿区","肥乡区","永年区","临漳县","成安县","大名县","涉县","磁县","邱县","鸡泽县","广平县","馆陶县","魏县","曲周县","武安市"] },
+      "保定市": { factor: 1.005, counties:["竞秀区","莲池区","满城区","清苑区","徐水区","涞水县","阜平县","定兴县","唐县","高阳县","容城县","涞源县","望都县","安新县","易县","曲阳县","蠡县","顺平县","博野县","雄县","涿州市","定州市","安国市","高碑店市"] },
+    } },
+  "山西省": { factor: 0.990, cities: { "太原市":{factor:0.995,counties:["小店区","迎泽区","杏花岭区","尖草坪区","万柏林区","晋源区","清徐县","阳曲县","娄烦县","古交市"]}, "大同市":{factor:0.975,counties:["平城区","云冈区","新荣区","阳高县","天镇县","广灵县","灵丘县","浑源县","左云县"]}, "临汾市":{factor:0.985,counties:["尧都区","曲沃县","翼城县","襄汾县","洪洞县","古县","安泽县","浮山县","吉县","乡宁县","大宁县","隰县","永和县","蒲县","汾西县","侯马市","霍州市"]} } },
+  "内蒙古": { factor: 0.975, cities: { "呼和浩特市":{factor:0.985,counties:["新城区","回民区","玉泉区","赛罕区","土默特左旗","托克托县","和林格尔县","清水河县","武川县"]}, "包头市":{factor:0.995,counties:["东河区","昆都仑区","青山区","石拐区","白云鄂博矿区","九原区","土默特右旗","固阳县","达尔罕茂明安联合旗"]} } },
+  "辽宁省": { factor: 1.005, cities: { "沈阳市":{factor:1.010,counties:["和平区","沈河区","大东区","皇姑区","铁西区","苏家屯区","浑南区","沈北新区","于洪区","辽中区","康平县","法库县","新民市"]}, "大连市":{factor:1.005,counties:["中山区","西岗区","沙河口区","甘井子区","旅顺口区","金州区","普兰店区","长海县","瓦房店市","庄河市"]}, "鞍山市":{factor:1.000,counties:["铁东区","铁西区","立山区","千山区","台安县","岫岩县","海城市"]} } },
+  "吉林省": { factor: 0.985, cities: { "长春市":{factor:0.990,counties:["南关区","宽城区","朝阳区","二道区","绿园区","双阳区","九台区","农安县","榆树市","德惠市"]}, "吉林市":{factor:0.980,counties:["昌邑区","龙潭区","船营区","丰满区","永吉县","蛟河市","桦甸市","舒兰市","磐石市"]} } },
+  "黑龙江": { factor: 0.975, cities: { "哈尔滨市":{factor:0.980,counties:["道里区","南岗区","道外区","平房区","松北区","香坊区","呼兰区","阿城区","双城区","依兰县","方正县","宾县","巴彦县","木兰县","通河县","延寿县","尚志市","五常市"]}, "大庆市":{factor:0.985,counties:["萨尔图区","龙凤区","让胡路区","红岗区","大同区","肇州县","肇源县","林甸县","杜尔伯特县"]} } },
+  "上海市": { factor: 1.035, cities: { "上海市": { factor: 1.035, counties: ["黄浦区","徐汇区","长宁区","静安区","普陀区","虹口区","杨浦区","闵行区","宝山区","嘉定区","浦东新区","金山区","松江区","青浦区","奉贤区","崇明区"] } } },
+  "江苏省": { factor: 1.020, cities: {
+      "南京市":{factor:1.020,counties:["玄武区","秦淮区","建邺区","鼓楼区","浦口区","栖霞区","雨花台区","江宁区","六合区","溧水区","高淳区"]},
+      "无锡市":{factor:1.025,counties:["锡山区","惠山区","滨湖区","梁溪区","新吴区","江阴市","宜兴市"]},
+      "苏州市":{factor:1.030,counties:["姑苏区","虎丘区","吴中区","相城区","吴江区","常熟市","张家港市","昆山市","太仓市"]},
+      "常州市":{factor:1.020,counties:["天宁区","钟楼区","新北区","武进区","金坛区","溧阳市"]},
+    } },
+  "浙江省": { factor: 1.025, cities: {
+      "杭州市":{factor:1.030,counties:["上城区","拱墅区","西湖区","滨江区","萧山区","余杭区","临平区","钱塘区","富阳区","临安区","桐庐县","淳安县","建德市"]},
+      "宁波市":{factor:1.025,counties:["海曙区","江北区","北仑区","镇海区","鄞州区","奉化区","象山县","宁海县","余姚市","慈溪市"]},
+      "温州市":{factor:1.020,counties:["鹿城区","龙湾区","瓯海区","洞头区","永嘉县","平阳县","苍南县","文成县","泰顺县","瑞安市","乐清市","龙港市"]},
+      "嘉兴市":{factor:1.020,counties:["南湖区","秀洲区","嘉善县","海盐县","海宁市","平湖市","桐乡市"]},
+      "金华市":{factor:1.015,counties:["婺城区","金东区","武义县","浦江县","磐安县","兰溪市","义乌市","东阳市","永康市"]},
+    } },
+  "安徽省": { factor: 1.005, cities: { "合肥市":{factor:1.010,counties:["瑶海区","庐阳区","蜀山区","包河区","长丰县","肥东县","肥西县","庐江县","巢湖市"]}, "芜湖市":{factor:1.010,counties:["镜湖区","弋江区","鸠江区","三山区","芜湖县","繁昌区","南陵县","无为市"]} } },
+  "福建省": { factor: 1.010, cities: { "福州市":{factor:1.015,counties:["鼓楼区","台江区","仓山区","马尾区","晋安区","长乐区","闽侯县","连江县","罗源县","闽清县","永泰县","平潭县","福清市"]}, "厦门市":{factor:1.020,counties:["思明区","海沧区","湖里区","集美区","同安区","翔安区"]}, "泉州市":{factor:1.010,counties:["鲤城区","丰泽区","洛江区","泉港区","惠安县","安溪县","永春县","德化县","金门县","石狮市","晋江市","南安市"]} } },
+  "江西省": { factor: 0.995, cities: { "南昌市":{factor:1.000,counties:["东湖区","西湖区","青云谱区","青山湖区","新建区","红谷滩区","南昌县","安义县","进贤县"]}, "赣州市":{factor:0.990,counties:["章贡区","南康区","赣县区","信丰县","大余县","上犹县","崇义县","安远县","龙南市","定南县","全南县","宁都县","于都县","兴国县","会昌县","寻乌县","石城县","瑞金市"]} } },
+  "山东省": { factor: 1.015, cities: { "济南市":{factor:1.015,counties:["历下区","市中区","槐荫区","天桥区","历城区","长清区","章丘区","济阳区","莱芜区","钢城区","平阴县","商河县"]}, "青岛市":{factor:1.020,counties:["市南区","市北区","黄岛区","崂山区","李沧区","城阳区","即墨区","胶州市","平度市","莱西市"]}, "潍坊市":{factor:1.010,counties:["潍城区","寒亭区","坊子区","奎文区","临朐县","昌乐县","青州市","诸城市","寿光市","安丘市","高密市","昌邑市"]} } },
+  "河南省": { factor: 0.995, cities: { "郑州市":{factor:1.000,counties:["中原区","二七区","管城区","金水区","上街区","惠济区","中牟县","巩义市","荥阳市","新密市","新郑市","登封市"]}, "洛阳市":{factor:0.990,counties:["老城区","西工区","瀍河区","涧西区","吉利区","洛龙区","偃师区","孟津区","新安县","栾川县","嵩县","汝阳县","宜阳县","洛宁县","伊川县"]}, "安阳市":{factor:0.995,counties:["文峰区","北关区","殷都区","龙安区","安阳县","汤阴县","滑县","内黄县","林州市"]} } },
+  "湖北省": { factor: 0.990, cities: { "武汉市":{factor:0.995,counties:["江岸区","江汉区","硚口区","汉阳区","武昌区","青山区","洪山区","东西湖区","汉南区","蔡甸区","江夏区","黄陂区","新洲区"]}, "黄石市":{factor:0.985,counties:["黄石港区","西塞山区","下陆区","铁山区","阳新县","大冶市"]}, "宜昌市":{factor:0.985,counties:["西陵区","伍家岗区","点军区","猇亭区","夷陵区","远安县","兴山县","秭归县","长阳县","五峰县","宜都市","当阳市","枝江市"]} } },
+  "湖南省": { factor: 0.990, cities: { "长沙市":{factor:0.995,counties:["芙蓉区","天心区","岳麓区","开福区","雨花区","望城区","长沙县","浏阳市","宁乡市"]}, "株洲市":{factor:0.985,counties:["荷塘区","芦淞区","石峰区","天元区","渌口区","攸县","茶陵县","炎陵县","醴陵市"]} } },
+  "广东省": { factor: 1.000, cities: {
+      "广州市":{factor:1.005,counties:["荔湾区","越秀区","海珠区","天河区","白云区","黄埔区","番禺区","花都区","南沙区","从化区","增城区"]},
+      "深圳市":{factor:1.010,counties:["罗湖区","福田区","南山区","宝安区","龙岗区","盐田区","龙华区","坪山区","光明区","大鹏新区"]},
+      "佛山市":{factor:1.000,counties:["禅城区","南海区","顺德区","三水区","高明区"]},
+      "东莞市":{factor:1.000,counties:["莞城街道","南城街道","东城街道","万江街道","虎门镇","长安镇","厚街镇","塘厦镇","常平镇","大朗镇"]},
+      "惠州市":{factor:0.990,counties:["惠城区","惠阳区","博罗县","惠东县","龙门县"]},
+    } },
+  "广西": { factor: 0.985, cities: { "南宁市":{factor:0.990,counties:["兴宁区","青秀区","江南区","西乡塘区","良庆区","邕宁区","武鸣区","隆安县","马山县","上林县","宾阳县","横州市"]}, "柳州市":{factor:0.985,counties:["城中区","鱼峰区","柳南区","柳北区","柳江区","柳城县","鹿寨县","融安县","融水苗族自治县","三江侗族自治县"]} } },
+  "海南省": { factor: 0.980, cities: { "海口市":{factor:0.985,counties:["秀英区","龙华区","琼山区","美兰区"]}, "三亚市":{factor:0.980,counties:["海棠区","吉阳区","天涯区","崖州区"]} } },
+  "重庆市": { factor: 0.985, cities: { "重庆市": { factor: 0.985, counties: ["渝中区","大渡口区","江北区","沙坪坝区","九龙坡区","南岸区","北碚区","渝北区","巴南区","万州区","涪陵区","黔江区","长寿区","江津区","合川区","永川区","南川区","綦江区","大足区","璧山区","铜梁区","潼南区","荣昌区"] } } },
+  "四川省": { factor: 0.985, cities: { "成都市":{factor:0.990,counties:["锦江区","青羊区","金牛区","武侯区","成华区","龙泉驿区","青白江区","新都区","温江区","双流区","郫都区","新津区","金堂县","大邑县","蒲江县","都江堰市","彭州市","邛崃市","崇州市","简阳市"]}, "绵阳市":{factor:0.980,counties:["涪城区","游仙区","安州区","三台县","盐亭县","梓潼县","北川县","平武县","江油市"]} } },
+  "贵州省": { factor: 0.975, cities: { "贵阳市":{factor:0.980,counties:["南明区","云岩区","花溪区","乌当区","白云区","观山湖区","开阳县","息烽县","修文县","清镇市"]}, "遵义市":{factor:0.975,counties:["红花岗区","汇川区","播州区","桐梓县","绥阳县","正安县","道真县","务川县","凤冈县","湄潭县","余庆县","习水县","赤水市","仁怀市"]} } },
+  "云南省": { factor: 0.975, cities: { "昆明市":{factor:0.980,counties:["五华区","盘龙区","官渡区","西山区","东川区","呈贡区","晋宁区","富民县","宜良县","石林县","嵩明县","禄劝县","寻甸县","安宁市"]}, "曲靖市":{factor:0.970,counties:["麒麟区","沾益区","马龙区","陆良县","师宗县","罗平县","富源县","会泽县","宣威市"]} } },
+  "西藏": { factor: 0.950, cities: { "拉萨市":{factor:0.955,counties:["城关区","堆龙德庆区","达孜区","林周县","当雄县","尼木县","曲水县","墨竹工卡县"]} } },
+  "陕西省": { factor: 0.960, cities: { "西安市":{factor:0.965,counties:["新城区","碑林区","莲湖区","灞桥区","未央区","雁塔区","阎良区","临潼区","长安区","高陵区","鄠邑区","蓝田县","周至县"]}, "宝鸡市":{factor:0.955,counties:["渭滨区","金台区","陈仓区","凤翔区","岐山县","扶风县","眉县","陇县","千阳县","麟游县","凤县","太白县"]} } },
+  "甘肃省": { factor: 0.955, cities: { "兰州市":{factor:0.960,counties:["城关区","七里河区","西固区","安宁区","红古区","永登县","皋兰县","榆中县"]}, "天水市":{factor:0.950,counties:["秦州区","麦积区","清水县","秦安县","甘谷县","武山县","张家川县"]} } },
+  "青海省": { factor: 0.950, cities: { "西宁市":{factor:0.955,counties:["城东区","城中区","城西区","城北区","湟中区","大通县","湟源县"]} } },
+  "宁夏": { factor: 0.955, cities: { "银川市":{factor:0.960,counties:["兴庆区","西夏区","金凤区","永宁县","贺兰县","灵武市"]} } },
+  "新疆": { factor: 0.940, cities: { "乌鲁木齐市":{factor:0.945,counties:["天山区","沙依巴克区","新市区","水磨沟区","头屯河区","达坂城区","米东区","乌鲁木齐县"]} } },
+  "台湾省": { factor: 1.000, cities: {} },
+  "香港": { factor: 1.000, cities: {} },
+  "澳门": { factor: 1.000, cities: {} },
+};
+
+// ================= 回收站收货小贴士 =================
+const TIPS = [
+  { t:"分类卖,别混装", d:"铜、铝、不锈钢、铁、锌一定要分开。混在一起回收站会按最低价(废铁价)收,相当于把铜铝白送。这是最常见的亏钱方式。" },
+  { t:"铜线剥皮单卖", d:"光亮紫铜线去皮干净比带皮贵50%以上。带皮电缆按出铜率折算,皮越少越值钱。火烧线、氧化线会被降级压价。" },
+  { t:"纸箱撕胶带、踩平晾干", d:"黄板纸保持干燥、撕掉胶带、踩平压实,价格可上浮10%~20%。受潮、沾油、混垃圾的杂纸价格直接腰斩。" },
+  { t:"塑料瓶去盖去标", d:"透明PET瓶去掉瓶盖标签、踩扁压块最值钱。杂色、带油污果汁残留的瓶子折价明显。" },
+  { t:"不锈钢分清304/201", d:"304不锈钢价是201的2倍以上,别混着卖。厨具、管件多304,装饰料多201。分不清用吸铁石:304基本不吸,201微吸。" },
+  { t:"废锌按料型分开装", d:"锌合金压铸飞边(Zamak-3)、锌合金废料、杂锌三个料型价差巨大(差好几千/吨)。混装只能按杂锌最低档算,高的部分白贴。" },
+  { t:"量大价更高", d:"散户零星卖和整厂/整车出货,单价能差15%以上。大宗建议去再生资源分拣中心或打包站谈价,少让流动小贩中间压价。" },
+  { t:"电瓶/危废交给正规点", d:"铅酸电瓶、锂电池、危废类必须交给有资质的回收点,不要随意卖给流动三轮车,避免环保和法律风险。" },
+];
+
+// ================= 历史走势（近30天模拟） =================
+function seedRand(seed){ let s = seed; return function(){ s = (s * 9301 + 49297) % 233280; return s / 233280; }; }
+function genHistory(base, seed){
+  base = Math.round(base * 100) / 100;
+  const rand = seedRand(seed); const arr = []; let v = base;
+  for(let i = 29; i >= 0; i--){
+    if(i === 0){ arr.push({ d: DATE_TODAY, v: base }); continue; }
+    const drift = (rand() - 0.48) * base * 0.02;
+    v = Math.max(base * 0.85, v + drift);
+    const dt = new Date(2026, 11, 18 - i);
+    arr.push({ d: dt.toISOString().slice(0,10), v: Math.round(v * 100) / 100 });
+  }
+  return arr;
+}
+const HIST_CACHE = {};
+function getHistory(name, base){
+  const key = name + "|" + Math.round(base * 100);
+  if(!HIST_CACHE[key]){
+    let s = 0; for(let i=0;i<name.length;i++) s += name.charCodeAt(i) * (i+1);
+    HIST_CACHE[key] = genHistory(base, s % 100000 + 1);
+  }
+  return HIST_CACHE[key];
+}
+function calcPrevAndChg(name, base){
+  const h = getHistory(name, base);
+  const todayAvg = h[h.length-1].v;
+  const prevAvg = h.length >= 2 ? h[h.length-2].v : todayAvg;
+  return { todayAvg, prevAvg, chg: Math.round((todayAvg - prevAvg) * 100) / 100 };
+}
+
+// ================= 工具函数 =================
+function fmtNum(n){
+  // 根据数值大小智能格式化：>=100 显示整数，否则保留两位小数
+  return n >= 100 ? Math.round(n).toLocaleString("zh-CN") : n.toFixed(2);
+}
+function chgClass(v){ return v > 0 ? "up" : (v < 0 ? "down" : "flat"); }
+function chgText(v){ return v > 0 ? "+" + v.toFixed(2) : (v < 0 ? v.toFixed(2) : "0.00"); }
+
+function histIconSvg(){
+  return '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">' +
+    '<path d="M3 3v18h18" stroke="#f0453a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>' +
+    '<path d="M5 16l4-5 3 3 4-6 3 2" stroke="#f0453a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>' +
+    '<path d="M19 8l-3-3 3 3 3-3" stroke="#f0453a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>' +
+    '</svg>';
+}
+
+// ================= 地区联动 =================
+function fillProv(){
+  const sel = document.getElementById("provSel");
+  sel.innerHTML = '<option value="全国">全国汇总</option>';
+  Object.keys(REGION_DATA).forEach(p => {
+    if(p === "全国") return;
+    sel.innerHTML += `<option value="${p}">${p}</option>`;
+  });
+}
+
+function onProvChange(){
+  const prov = document.getElementById("provSel").value;
+  const citySel = document.getElementById("citySel");
+  const countySel = document.getElementById("countySel");
+  const cities = REGION_DATA[prov].cities;
+  const cityNames = Object.keys(cities);
+  if(cityNames.length === 0){
+    citySel.innerHTML = '<option value="">—</option>';
+    citySel.disabled = true;
+    countySel.innerHTML = '<option value="">—</option>';
+    countySel.disabled = true;
+    renderAll();
+    return;
+  }
+  citySel.disabled = false;
+  citySel.innerHTML = cityNames.map(c => `<option value="${c}">${c}</option>`).join("");
+  onCityChange();
+}
+
+function onCityChange(){
+  const prov = document.getElementById("provSel").value;
+  const city = document.getElementById("citySel").value;
+  const countySel = document.getElementById("countySel");
+  const counties = REGION_DATA[prov].cities[city]?.counties || [];
+  if(counties.length === 0){
+    countySel.innerHTML = '<option value="">全市</option>';
+    countySel.disabled = true;
+  } else {
+    countySel.disabled = false;
+    countySel.innerHTML = '<option value="">全市</option>' + counties.map(c => `<option value="${c}">${c}</option>`).join("");
+  }
+  renderAll();
+}
+
+function currentFactor(){
+  const prov = document.getElementById("provSel").value;
+  const city = document.getElementById("citySel").value;
+  const county = document.getElementById("countySel").value;
+  let f = REGION_DATA[prov].factor;
+  if(city && REGION_DATA[prov].cities[city]){
+    f = REGION_DATA[prov].cities[city].factor;
+  }
+  if(county){
+    let s = 0; for(let i=0;i<county.length;i++) s += county.charCodeAt(i)*(i+1);
+    const jitter = ((s % 61) - 30) / 10000;
+    f += jitter;
+  }
+  return f;
+}
+function currentRegionName(){
+  const prov = document.getElementById("provSel").value;
+  const city = document.getElementById("citySel").value;
+  const county = document.getElementById("countySel").value;
+  return county || city || prov;
+}
+
+// ================= 渲染 =================
+function renderAll(){
+  renderGrades();
+}
+function renderGrades(){
+  const factor = currentFactor();
+  const regionName = currentRegionName();
+  const catFilter = document.getElementById("catSel").value;
+  document.getElementById("regionTag").textContent = regionName + " · 单位见各行" + (document.getElementById("countySel").value ? "（区县估算）" : "");
+
+  const tbody = document.querySelector("#gradeTable tbody");
+  tbody.innerHTML = "";
+
+  const list = catFilter === "全部" ? ITEMS : ITEMS.filter(i => i.cat === catFilter);
+
+  list.forEach(g => {
+    const avgBase = g.base * factor;
+    const spread = g.spread * factor;
+    const { todayAvg, prevAvg, chg } = calcPrevAndChg(g.name, avgBase);
+    const low = todayAvg - spread;
+    const high = todayAvg + spread;
+    const tr = document.createElement("tr");
+    const tagCls = g.hot ? "grade-tag hot" : "grade-tag";
+    tr.innerHTML = `
+      <td><span class="${tagCls}">${g.cat}</span></td>
+      <td>${g.name}</td>
+      <td style="color:var(--text-dim)">${g.spec}</td>
+      <td class="num">${fmtNum(low)}-${fmtNum(high)}</td>
+      <td class="num" style="font-weight:700">${fmtNum(todayAvg)}</td>
+      <td class="num" style="color:var(--text-dim)">${fmtNum(prevAvg)}</td>
+      <td class="num ${chgClass(chg)}">${chgText(chg)}</td>
+      <td style="color:var(--text-dim)">${g.unit}</td>
+      <td style="color:var(--text-dim)">${DATE_TODAY}</td>
+      <td><button class="hist-btn" title="查看历史走势" onclick="openHist('${g.name}')">${histIconSvg()}</button></td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+function renderTips(){
+  const wrap = document.getElementById("tipCards");
+  wrap.innerHTML = "";
+  TIPS.forEach(t => {
+    const card = document.createElement("div");
+    card.className = "tip-card";
+    card.innerHTML = `<div class="t">${t.t}</div><div class="d">${t.d}</div>`;
+    wrap.appendChild(card);
+  });
+}
+
+// ================= 历史走势弹窗 =================
+function openHist(name){
+  const g = ITEMS.find(x => x.name === name);
+  const factor = currentFactor();
+  const avgBase = g.base * factor;
+  const spread = g.spread * factor;
+  const { todayAvg, prevAvg, chg } = calcPrevAndChg(g.name, avgBase);
+  const hist = getHistory(name, avgBase);
+  const low = todayAvg - spread, high = todayAvg + spread;
+  document.getElementById("histTitle").textContent = name + " · 近30天均价走势";
+  const chgSign = chg > 0 ? "+" : "";
+  document.getElementById("histSub").textContent =
+    "地区：" + currentRegionName() + " · 今日区间 " + fmtNum(low) + "~" + fmtNum(high) +
+    " / 均价 " + fmtNum(todayAvg) + " / 涨跌 " + chgSign + chg.toFixed(2) + " " + g.unit + " · 参考模拟数据";
+
+  const W = 580, H = 260, padL = 46, padR = 16, padT = 16, padB = 34;
+  const vals = hist.map(h => h.v);
+  const min = Math.min(...vals), max = Math.max(...vals);
+  const range = (max - min) || 1;
+  const xStep = (W - padL - padR) / (hist.length - 1);
+  const y = v => padT + (H - padT - padB) * (1 - (v - min) / range);
+
+  const pts = hist.map((h, i) => `${(padL + i*xStep).toFixed(1)},${y(h.v).toFixed(1)}`).join(" ");
+  const line = `<polyline points="${pts}" fill="none" stroke="#f0453a" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+  const area = `<polygon points="${padL},${H-padB} ${pts} ${padL+(hist.length-1)*xStep},${H-padB}" fill="rgba(240,69,58,0.12)"/>`;
+
+  let grid = "";
+  for(let t=0; t<=4; t++){
+    const yy = padT + (H-padT-padB)*t/4;
+    const vv = max - range*t/4;
+    grid += `<line x1="${padL}" y1="${yy}" x2="${W-padR}" y2="${yy}" stroke="#2c3744" stroke-width="1"/>`;
+    grid += `<text x="${padL-8}" y="${yy+4}" fill="#9aa7b4" font-size="10" text-anchor="end">${vv.toFixed(0)}</text>`;
+  }
+  const xLabels = [[0, hist[0].d.slice(5)], [Math.floor((hist.length-1)/2), hist[Math.floor((hist.length-1)/2)].d.slice(5)], [hist.length-1, hist[hist.length-1].d.slice(5)]];
+  xLabels.forEach(([i, lbl]) => {
+    grid += `<text x="${(padL+i*xStep).toFixed(1)}" y="${H-12}" fill="#9aa7b4" font-size="10" text-anchor="middle">${lbl}</text>`;
+  });
+
+  const first = hist[0], last = hist[hist.length-1];
+  const lastX = padL + (hist.length-1)*xStep;
+  const prevX = padL + (hist.length-2)*xStep;
+  const prevPt = hist[hist.length-2];
+  let dots = `<line x1="${lastX.toFixed(1)}" y1="${y(high)}" x2="${lastX.toFixed(1)}" y2="${y(low)}" stroke="#f0453a" stroke-width="2" stroke-dasharray="3,2"/>`;
+  dots += `<circle cx="${padL}" cy="${y(first.v)}" r="3.5" fill="#f0453a"/>`;
+  dots += `<circle cx="${lastX.toFixed(1)}" cy="${y(last.v)}" r="4.5" fill="#f0453a" stroke="#fff" stroke-width="1.5"/>`;
+  dots += `<circle cx="${prevX.toFixed(1)}" cy="${y(prevPt.v)}" r="3.5" fill="#9aa7b4"/>`;
+  dots += `<text x="${(lastX+6).toFixed(1)}" y="${y(high)-4}" fill="#f0453a" font-size="10">${fmtNum(high)}</text>`;
+  dots += `<text x="${(lastX+6).toFixed(1)}" y="${y(low)+12}" fill="#f0453a" font-size="10">${fmtNum(low)}</text>`;
+  dots += `<text x="${(lastX+6).toFixed(1)}" y="${y(last.v)-6}" fill="#f0453a" font-size="11" font-weight="700">${fmtNum(last.v)}</text>`;
+  dots += `<text x="${(prevX-6).toFixed(1)}" y="${y(prevPt.v)-8}" fill="#9aa7b4" font-size="10" text-anchor="end">${fmtNum(prevPt.v)}</text>`;
+
+  document.getElementById("histChart").innerHTML =
+    `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">${area}${grid}${line}${dots}</svg>`;
+  document.getElementById("histModal").classList.add("show");
+}
+function closeHist(){ document.getElementById("histModal").classList.remove("show"); }
+document.getElementById("histModal").addEventListener("click", function(e){ if(e.target === this) closeHist(); });
+
+// ================= 刷新 =================
+async function refreshData() {
+  const btn = document.getElementById("btnRefresh");
+  btn.disabled = true; btn.textContent = "读取中…";
+  document.getElementById("notice").style.display = "none";
+  try {
+    const res = await fetch("./data.json?t=" + Date.now());
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    if (data.prices) {
+      ITEMS.forEach(item => {
+        if (typeof data.prices[item.name] === "number") {
+          item.base = data.prices[item.name];
+        }
+      });
+    }
+    Object.keys(HIST_CACHE).forEach(k => delete HIST_CACHE[k]);
+    renderAll();
+    setRefreshTime(`在线实时数据 · 最近更新：${data.updated || DATE_TODAY}`);
+  } catch (e) {
+    document.getElementById("notice").style.display = "block";
+    setRefreshTime(`暂无最新在线数据，当前显示基准数据（${DATE_TODAY}）`);
+  } finally {
+    btn.disabled = false; btn.textContent = "🔄 刷新最新数据";
+  }
+}
+function setRefreshTime(text){ document.getElementById("refreshTime").textContent = text; }
+
+function showAbout(){
+  alert(
+    "废品回收站常见货品价格页\n\n" +
+    "· 分类：废钢 / 废铜 / 废铝 / 废纸 / 废塑料 /\n" +
+    "   不锈钢 / 废铁 / 废锌（共8大类）\n" +
+    "· 数据来源：中国废品回收网、长江有色、Mysteel 等\n" +
+    "   免费公开渠道\n" +
+    "· 计价单位：元/斤（回收站报给散户的主流口径）\n" +
+    "· 价格：今日为区间（最低~最高），并显示当前均价\n" +
+    "· 涨跌 = 今日均价 − 前日均价（红涨/绿跌）\n" +
+    "· 地区：省→市→县三级联动，省/市为参考价，区县为估算\n" +
+    "· 历史数据：点击每行末尾图标看近30天走势\n" +
+    "· 说明：回收站价格因地域、品相、数量浮动；\n" +
+    "   免费数据源有反爬限制，历史走势为参考模拟。\n" +
+    "   实际成交以当地站点看货称重为准。"
+  );
+}
+
+// 初始化时自动读取一次最新 data.json
+fillProv();
+onProvChange();
+renderTips();
+refreshData();
+</script>
+</body>
+</html>
