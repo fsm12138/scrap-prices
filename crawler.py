@@ -220,6 +220,13 @@ def fetch_ccmn_spot(today_iso):
         title_m = re.search(r"<title[^>]*>(.*?)</title>", resp.text, re.I | re.S)
         title = re.sub(r"\s+", " ", title_m.group(1)).strip() if title_m else ""
         print(f"长江现货状态: HTTP {resp.status_code}, 长度 {len(resp.text)}, 标题: {title[:40]}")
+        soup = BeautifulSoup(resp.text, "html.parser")
+        print("DIAG_HAS_1COPPER:", "1#铜" in resp.text, "HAS_CCMN:", "长江现货" in resp.text, "HAS_TABLE1:", "table1" in resp.text)
+        pos = resp.text.find("1#铜")
+        hits = [re.sub(r"\s+", " ", h).strip()[:200] for h in re.findall(r'(?:<script[^>]*>.*?</script>|https?://[^\s"\'<>]+|/[a-zA-Z0-9_./-]{3,})', resp.text, re.I | re.S) if any(k in h.lower() for k in ("cjxh", "api", "hangqing", "ajax", "json"))]
+        print(f"DIAG_1COPPER_CTX:\n{resp.text[max(0, pos-300):pos+300]}" if pos != -1 else "DIAG_HITS:\n" + "\n".join(list(dict.fromkeys(hits))[:5]) + f'\nDIAG_TABLE1_A_COUNT: {len(soup.select("div#table1 a"))}')
+        print("DIAG_ALL_A_COUNT:", len(soup.find_all("a")))
+        print("DIAG_HTML_800:\n" + resp.text[:800])
         items = parse_ccmn_spot_from_html(resp.text, today_iso)
         print(f"长江现货抓取到 {len(items)} 项")
         return items
