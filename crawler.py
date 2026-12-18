@@ -147,68 +147,68 @@ def fetch_100ppi_spot(today_iso, prev_spot_map=None):
         return []
 
 
-def parse_ccmn_spot_from_text(text, today_iso):
+def parse_ccmn_spot_from_html(html, today_iso):
     results = []
+    seen = set()
     year = today_iso[:4]
-    for keyword, display_name, spec in CCMN_SPOT_TARGETS:
-        esc = re.escape(keyword)
-        pat_spaced = (
-            rf"长江现货\s*{esc}\s*(\d{{2}}-\d{{2}})\s*"
-            rf"(\d{{3,6}}(?:\.\d+)?)-(\d{{3,6}}(?:\.\d+)?)\s+"
-            rf"(\d{{3,6}}(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)"
-        )
-        m = re.search(pat_spaced, text)
-        low = high = avg = chg = None
-        qdate = today_iso
-        if m:
-            mm_dd = m.group(1)
-            qdate = f"{year}-{mm_dd}"
-            low = float(m.group(2))
-            high = float(m.group(3))
-            avg = float(m.group(4))
-            chg = float(m.group(5))
-        else:
-            pat_tight = (
-                rf"长江现货\s*{esc}\s*(\d{{2}}-\d{{2}})\s*"
-                rf"(\d{{3,6}})-(\d+)"
-            )
-            m2 = re.search(pat_tight, text)
-            if m2:
-                mm_dd = m2.group(1)
-                qdate = f"{year}-{mm_dd}"
-                low_str = m2.group(2)
-                low_val = float(low_str)
-                right_digits = m2.group(3)
-                for h_len in (len(low_str), len(low_str) + 1, len(low_str) - 1):
-                    if 3 <= h_len <= len(right_digits):
-                        cand_high = float(right_digits[:h_len])
-                        if low_val <= cand_high <= low_val * 1.3:
-                            expected_avg = int(round((low_val + cand_high) / 2))
-                            avg_str = str(expected_avg)
-                            tail = right_digits[h_len:]
-                            if tail.startswith(avg_str):
-                                low = low_val
-                                high = cand_high
-                                avg = float(expected_avg)
-                                rest = tail[len(avg_str):]
-                                m_chg = re.match(r"^(-?\d+(?:\.\d+)?)", rest)
-                                chg = float(m_chg.group(1)) if m_chg else 0.0
-                                break
+    target_map = {kw: (display_name, spec) for kw, display_name, spec in CCMN_SPOT_TARGETS}
+    soup = BeautifulSoup(html, "html.parser")
+    links = soup.select("div#table1 a")
+    if not links:
+        links = soup.find_all("a")
 
-        if avg is not None and low is not None and high is not None:
-            prev = round(avg - chg, 2)
-            results.append({
-                "cat": "有色现货",
-                "name": display_name,
-                "spec": f"长江有色现货 · {spec}",
-                "low": round(low, 2),
-                "high": round(high, 2),
-                "avg": round(avg, 2),
-                "prev": prev,
-                "chg": round(chg, 2),
-                "unit": "元/吨",
-                "date": qdate,
-            })
+    for a in links:
+        ps = a.find_all("p", recursive=False)
+        if len(ps) < 2:
+            continue
+        labels = ps[0].find_all("label")
+        spans = ps[1].find_all("span")
+        if len(labels) < 2 or len(spans) < 3:
+            continue
+
+        title_text = re.sub(r"\s+", "", labels[0].get_text().replace("\xa0", " "))
+        if not title_text.startswith("长江现货"):
+            continue
+        keyword = title_text[len("长江现货"):].strip()
+        if keyword not in target_map or keyword in seen:
+            continue
+
+        date_text = re.sub(r"\s+", "", labels[1].get_text().replace("\xa0", " "))
+        m_date = re.search(r"(\d{2}-\d{2})", date_text)
+        qdate = f"{year}-{m_date.group(1)}" if m_date else today_iso
+
+        range_text = re.sub(r"\s+", "", spans[0].get_text().replace("\xa0", " ")).replace(",", "")
+        m_range = re.search(r"(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)", range_text)
+        if not m_range:
+            continue
+        low = float(m_range.group(1))
+        high = float(m_range.group(2))
+
+        avg_text = re.sub(r"\s+", "", spans[1].get_text().replace("\xa0", " ")).replace(",", "")
+        m_avg = re.search(r"(\d+(?:\.\d+)?)", avg_text)
+        if not m_avg:
+            continue
+        avg = float(m_avg.group(1))
+
+        chg_text = re.sub(r"\s+", "", spans[2].get_text().replace("\xa0", " ")).replace(",", "")
+        m_chg = re.search(r"([+-]?\d+(?:\.\d+)?)", chg_text)
+        chg = float(m_chg.group(1)) if m_chg else 0.0
+
+        display_name, spec = target_map[keyword]
+        prev = round(avg - chg, 2)
+        results.append({
+            "cat": "有色现货",
+            "name": display_name,
+            "spec": f"长江有色现货 · {spec}",
+            "low": round(low, 2),
+            "high": round(high, 2),
+            "avg": round(avg, 2),
+            "prev": prev,
+            "chg": round(chg, 2),
+            "unit": "元/吨",
+            "date": qdate,
+        })
+        seen.add(keyword)
     return results
 
 
@@ -220,9 +220,7 @@ def fetch_ccmn_spot(today_iso):
         title_m = re.search(r"<title[^>]*>(.*?)</title>", resp.text, re.I | re.S)
         title = re.sub(r"\s+", " ", title_m.group(1)).strip() if title_m else ""
         print(f"长江现货状态: HTTP {resp.status_code}, 长度 {len(resp.text)}, 标题: {title[:40]}")
-        soup = BeautifulSoup(resp.text, "html.parser")
-        text = re.sub(r"\s+", " ", soup.get_text(" "))
-        items = parse_ccmn_spot_from_text(text, today_iso)
+        items = parse_ccmn_spot_from_html(resp.text, today_iso)
         print(f"长江现货抓取到 {len(items)} 项")
         return items
     except Exception as e:
