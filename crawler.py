@@ -212,74 +212,98 @@ def parse_ccmn_spot_from_html(html, today_iso):
     return results
 
 
-def fetch_ccmn_spot(today_iso):
-    url = "https://m.ccmn.cn/mhangqing/mcjxh/"
-    try:
-        session = requests.Session()
-        resp = session.get(url, headers=HEADERS, timeout=15)
-        resp.encoding = resp.apparent_encoding or "utf-8"
-        soup = BeautifulSoup(resp.text, "html.parser")
-        vmid_input = soup.find("input", {"id": "marketVmid"})
-        market_vmid = vmid_input.get("value", "").strip() if vmid_input else ""
-        if not market_vmid:
-            m_vmid = re.search(r'id=["\']marketVmid["\'][^>]*value=["\']([^"\']*)["\']', resp.text)
-            market_vmid = m_vmid.group(1).strip() if m_vmid else ""
-        print(f"长江现货 marketVmid: {market_vmid}")
-        if not market_vmid:
-            return []
-        api_url = "https://" + url.split("/")[2] + "/mhangqing/getCorpStmarketPriceList"
-        api_headers = dict(HEADERS)
-        api_headers["Referer"] = url
-        api_headers["X-Requested-With"] = "XMLHttpRequest"
-        api_headers["Accept"] = "application/json, text/javascript, */*; q=0.01"
-        r2 = session.get(api_url, params={"marketVmid": market_vmid}, headers=api_headers, timeout=15)
-        print(f"长江现货 API 状态: HTTP {r2.status_code}, 长度 {len(r2.text)}")
-        data = r2.json()
-        price_list = ((data.get("body") or {}).get("priceList") or []) if isinstance(data, dict) else []
-        print(f"长江现货 priceList 共 {len(price_list)} 条")
-        if price_list:
-            print("长江现货样本 JSON (前2条):", json.dumps(price_list[:2], ensure_ascii=False))
-        def _num(v, d=None):
-            if v is None:
-                return d
-            m = re.search(r"[+-]?\d+(?:\.\d+)?", str(v).replace(",", ""))
-            return float(m.group(0)) if m else d
-        results, seen = [], set()
-        for row in price_list:
-            if not isinstance(row, dict):
+def parse_ccmn_price_list(price_list, today_iso):
+    """将长江现货 JSON 行转换为账本使用的现货字段。"""
+    def _num(v, d=None):
+        if v is None:
+            return d
+        m = re.search(r"[+-]?\d+(?:\.\d+)?", str(v).replace(",", ""))
+        return float(m.group(0)) if m else d
+    results, seen = [], set()
+    for row in price_list:
+        if not isinstance(row, dict):
+            continue
+        pname = str(row.get("productSortName") or row.get("productName") or row.get("prodName") or row.get("name") or row.get("varietyName") or row.get("title") or "").strip()
+        norm = re.sub(r"\s+", "", pname)
+        for kw, disp_name, spec in CCMN_SPOT_TARGETS:
+            if kw in seen or kw != norm:
                 continue
-            pname = str(row.get("productSortName") or row.get("prodName") or row.get("name") or row.get("varietyName") or row.get("title") or "").strip()
-            norm = re.sub(r"\s+", "", pname)
-            for kw, disp_name, spec in CCMN_SPOT_TARGETS:
-                if kw in seen or kw not in norm:
-                    continue
-                low = _num(row.get("lowPrice") or row.get("minPrice") or row.get("low"))
-                high = _num(row.get("highPrice") or row.get("maxPrice") or row.get("high"))
-                avg = _num(row.get("avgPrice") or row.get("averagePrice") or row.get("avg") or row.get("price"))
-                pr = row.get("priceRange")
-                if (low is None or high is None) and pr:
-                    mr = re.search(r"(\d+(?:\.\d+)?)\s*[-~～]\s*(\d+(?:\.\d+)?)", str(pr).replace(",", ""))
-                    if mr:
-                        low, high = float(mr.group(1)), float(mr.group(2))
-                if avg is None and low is not None and high is not None:
-                    avg = round((low + high) / 2, 2)
-                if avg is None:
-                    continue
-                low = avg if low is None else low
-                high = avg if high is None else high
-                chg = _num(row.get("highsLowsAmount") or row.get("change") or row.get("chg") or row.get("upDown"), 0.0)
-                prev = round(avg - chg, 2)
-                qraw = str(row.get("publishDate") or row.get("priceDate") or row.get("date") or row.get("createTime") or today_iso)
-                md = re.search(r"(20\d{2})[-/](\d{1,2})[-/](\d{1,2})", qraw)
-                qdate = f"{int(md.group(1)):04d}-{int(md.group(2)):02d}-{int(md.group(3)):02d}" if md else today_iso
-                results.append({"cat": "有色现货", "name": disp_name, "spec": f"长江有色现货 · {spec}", "low": round(low, 2), "high": round(high, 2), "avg": round(avg, 2), "prev": prev, "chg": round(chg, 2), "unit": "元/吨", "date": qdate})
-                seen.add(kw)
-                break
-        print(f"长江现货抓取到 {len(results)} 项")
-        return results
-    except Exception as e:
-        print(f"长江现货抓取失败 {url}: {e}")
-        return []
+            low = _num(row.get("lowPrice") or row.get("minPrice") or row.get("low"))
+            high = _num(row.get("highPrice") or row.get("maxPrice") or row.get("high"))
+            avg = _num(row.get("avgPrice") or row.get("averagePrice") or row.get("avg") or row.get("price"))
+            pr = row.get("priceRange")
+            if (low is None or high is None) and pr:
+                mr = re.search(r"(\d+(?:\.\d+)?)\s*[-~～]\s*(\d+(?:\.\d+)?)", str(pr).replace(",", ""))
+                if mr:
+                    low, high = float(mr.group(1)), float(mr.group(2))
+            if avg is None and low is not None and high is not None:
+                avg = round((low + high) / 2, 2)
+            if avg is None or avg <= 0:
+                continue
+            low = avg if low is None else low
+            high = avg if high is None else high
+            chg = _num(row.get("highsLowsAmount"))
+            if chg is None:
+                chg = _num(row.get("riseAndFall") or row.get("change") or row.get("chg") or row.get("upDown"), 0.0)
+            prev = round(avg - chg, 2)
+            qraw = str(row.get("publishDate") or row.get("priceDate") or row.get("date") or row.get("createTime") or today_iso)
+            md = re.search(r"(20\d{2})[-/](\d{1,2})[-/](\d{1,2})", qraw)
+            qdate = f"{int(md.group(1)):04d}-{int(md.group(2)):02d}-{int(md.group(3)):02d}" if md else today_iso
+            results.append({"cat": "有色现货", "name": disp_name, "spec": f"长江有色现货 · {spec}", "low": round(low, 2), "high": round(high, 2), "avg": round(avg, 2), "prev": prev, "chg": round(chg, 2), "unit": "元/吨", "date": qdate})
+            seen.add(kw)
+            break
+    print(f"长江现货抓取到 {len(results)} 项")
+    return results
+
+
+def fetch_ccmn_spot(today_iso):
+    base = "https://m.ccmn.cn/mhangqing/"
+    url = base + "mcjxh/"
+    with requests.Session() as session:
+        session.headers.update(HEADERS)
+        try:
+            page = session.get(url, timeout=15)
+            page.raise_for_status()
+            field = BeautifulSoup(page.content, "html.parser").select_one("input#marketVmid")
+            vmid = (field.get("value") or "").strip() if field else ""
+            if not vmid:
+                print("长江现货页面缺少 marketVmid")
+                return []
+        except requests.RequestException as exc:
+            print(f"长江现货页面请求失败: {exc}")
+            return []
+
+        session.headers.update({"Referer": url, "X-Requested-With": "XMLHttpRequest",
+                                "Accept": "application/json, text/javascript, */*; q=0.01"})
+        # 官网将页面 startTime 作为 POST 表单中的 publishDate 提交。
+        for endpoint, method, options in [
+            ("getCorpStmarketPriceList", "GET", {"params": {"marketVmid": vmid}}),
+            ("getPriceListAndDateTime", "POST",
+             {"data": {"marketVmid": vmid, "publishDate": today_iso}}),
+        ]:
+            try:
+                response = session.request(method, base + endpoint, timeout=15, **options)
+                response.raise_for_status()
+                payload = response.json()
+            except (requests.RequestException, ValueError) as exc:
+                print(f"长江现货 {endpoint} 请求或解析失败: {exc}")
+                continue
+            if not isinstance(payload, dict):
+                continue
+            if payload.get("success") is False:
+                print(f"长江现货 {endpoint}: {payload.get('msg')}")
+                continue
+            body = payload.get("body")
+            rows = body.get("priceList") if isinstance(body, dict) else None
+            if not isinstance(rows, list) or not rows:
+                print(f"长江现货 {endpoint} 未返回有效 priceList")
+                continue
+            print(f"长江现货 {endpoint} priceList 共 {len(rows)} 条")
+            print("长江现货样本 JSON (前2条):", json.dumps(rows[:2], ensure_ascii=False))
+            items = parse_ccmn_price_list(rows, today_iso)
+            if items:
+                return items
+    return []
 
 
 def fetch_sina_futures(today_iso):
