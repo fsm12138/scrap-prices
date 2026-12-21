@@ -508,7 +508,7 @@ function renderGrades(){
       <td class="num ${chgClass(chg)}">${fmtChg(chg, displayUnit)}</td>
       <td style="color:var(--text-dim)">${displayUnit}</td>
       <td style="color:var(--text-dim)">${rowDate}</td>
-      <td style="color:var(--text-dim);font-size:11px">来源报价</td>
+      <td>${hasMarketHist(m.name) ? `<button class="hist-btn" title="查看近1年真实走势" onclick="openMarketHist('${m.name.replace(/'/g, "\'")}', '${m.cat}')">${histIconSvg()}</button>` : '<span style="color:var(--text-dim);font-size:11px">来源报价</span>'}</td>
     `;
     tbody.appendChild(tr);
   });
@@ -640,6 +640,90 @@ function renderTips(){
 }
 
 // ================= 历史走势弹窗 =================
+let FUTURES_HIST = {};
+let SPOT_HIST = {};
+
+function getMarketHistSeries(name) {
+  if (Array.isArray(FUTURES_HIST[name]) && FUTURES_HIST[name].length > 0) {
+    return { arr: FUTURES_HIST[name], kind: "futures" };
+  }
+  if (Array.isArray(SPOT_HIST[name]) && SPOT_HIST[name].length > 0) {
+    return { arr: SPOT_HIST[name], kind: "spot" };
+  }
+  return { arr: [], kind: "" };
+}
+
+function hasMarketHist(name) {
+  return getMarketHistSeries(name).arr.length >= 2;
+}
+
+function openMarketHist(name, cat) {
+  const { arr, kind } = getMarketHistSeries(name);
+  if (!arr.length) return;
+  const item = MARKET_ITEMS.find(x => x.name === name) || {};
+  const baseUnit = item.unit || "元/吨";
+  const displayUnit = isRmbUnit(baseUnit) ? currentUnit() : baseUnit;
+
+  const series = arr
+    .map(r => {
+      const rawV = kind === "futures" ? (r.c ?? r.avg) : (r.avg ?? r.c ?? r.o);
+      if (typeof rawV !== "number" || !isFinite(rawV)) return null;
+      return {
+        d: r.d,
+        v: convertPrice(rawV, baseUnit, displayUnit),
+        l: convertPrice(typeof r.l === "number" ? r.l : rawV, baseUnit, displayUnit),
+        h: convertPrice(typeof r.h === "number" ? r.h : rawV, baseUnit, displayUnit),
+      };
+    })
+    .filter(Boolean);
+  if (series.length < 2) return;
+
+  const vals = series.map(s => s.v);
+  const minV = Math.min(...vals);
+  const maxV = Math.max(...vals);
+  const first = series[0];
+  const last = series[series.length - 1];
+  const periodChg = last.v - first.v;
+  const periodPct = first.v ? ((periodChg / first.v) * 100).toFixed(2) : "0.00";
+  const srcLabel = kind === "futures" ? "国内期货真实日K（新浪财经）" : "国内现货真实历史（生意社/长江有色）";
+
+  document.getElementById("histTitle").textContent = `${name} · 近1年走势（${series.length}天）`;
+  document.getElementById("histSub").textContent =
+    `${first.d} ~ ${last.d} · 最新 ${fmtPrice(last.v, displayUnit)} ${displayUnit} · 区间低/高 ${fmtPrice(minV, displayUnit)}/${fmtPrice(maxV, displayUnit)} · 近1年涨跌 ${fmtChg(periodChg, displayUnit)}（${periodChg > 0 ? "+" : ""}${periodPct}%）· ${srcLabel}`;
+
+  const W = 580, H = 260, padL = 62, padR = 24, padT = 18, padB = 34;
+  const range = (maxV - minV) || 1;
+  const xStep = (W - padL - padR) / (series.length - 1);
+  const y = v => padT + (H - padT - padB) * (1 - (v - minV) / range);
+  const color = periodChg >= 0 ? "#f0453a" : "#1db954";
+  const fillColor = periodChg >= 0 ? "rgba(240,69,58,0.12)" : "rgba(29,185,84,0.12)";
+
+  const pts = series.map((s, i) => `${(padL + i * xStep).toFixed(1)},${y(s.v).toFixed(1)}`).join(" ");
+  const line = `<polyline points="${pts}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>`;
+  const area = `<polygon points="${padL},${H - padB} ${pts} ${padL + (series.length - 1) * xStep},${H - padB}" fill="${fillColor}"/>`;
+
+  let grid = "";
+  for (let t = 0; t <= 4; t++) {
+    const yy = padT + (H - padT - padB) * t / 4;
+    const vv = maxV - range * t / 4;
+    grid += `<line x1="${padL}" y1="${yy}" x2="${W - padR}" y2="${yy}" stroke="#2c3744" stroke-width="1"/>`;
+    grid += `<text x="${padL - 8}" y="${yy + 4}" fill="#9aa7b4" font-size="10" text-anchor="end">${fmtPrice(vv, displayUnit)}</text>`;
+  }
+  const midIdx = Math.floor((series.length - 1) / 2);
+  [[0, first.d.slice(2)], [midIdx, series[midIdx].d.slice(2)], [series.length - 1, last.d.slice(2)]].forEach(([i, lbl]) => {
+    grid += `<text x="${(padL + i * xStep).toFixed(1)}" y="${H - 12}" fill="#9aa7b4" font-size="10" text-anchor="middle">${lbl}</text>`;
+  });
+
+  const lastX = padL + (series.length - 1) * xStep;
+  let dots = `<circle cx="${padL}" cy="${y(first.v).toFixed(1)}" r="3" fill="${color}"/>`;
+  dots += `<circle cx="${lastX.toFixed(1)}" cy="${y(last.v).toFixed(1)}" r="4" fill="${color}" stroke="#fff" stroke-width="1.5"/>`;
+  dots += `<text x="${(lastX - 6).toFixed(1)}" y="${Math.max(padT + 10, y(last.v) - 8).toFixed(1)}" fill="${color}" font-size="10" font-weight="700" text-anchor="end">${fmtPrice(last.v, displayUnit)}</text>`;
+
+  document.getElementById("histChart").innerHTML =
+    `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">${area}${grid}${line}${dots}</svg>`;
+  document.getElementById("histModal").classList.add("show");
+}
+
 function openHist(name){
   const g = ITEMS.find(x => x.name === name);
   const factor = currentFactor();
@@ -708,9 +792,22 @@ async function refreshData() {
   btn.disabled = true; btn.textContent = "读取中…";
   document.getElementById("notice").style.display = "none";
   try {
-    const res = await fetch("./data.json?t=" + Date.now());
+    const ts = Date.now();
+    const [res, fHistRes, sHistRes] = await Promise.all([
+      fetch("./data.json?t=" + ts),
+      fetch("./futures_history.json?t=" + ts).catch(() => null),
+      fetch("./spot_history.json?t=" + ts).catch(() => null),
+    ]);
     if (!res.ok) throw new Error("HTTP " + res.status);
     const data = await res.json();
+    if (fHistRes && fHistRes.ok) {
+      const fh = await fHistRes.json().catch(() => null);
+      if (fh && fh.items && typeof fh.items === "object") FUTURES_HIST = fh.items;
+    }
+    if (sHistRes && sHistRes.ok) {
+      const sh = await sHistRes.json().catch(() => null);
+      if (sh && sh.items && typeof sh.items === "object") SPOT_HIST = sh.items;
+    }
     scrapQuotes = data.scrap_quotes || {};
     ccmnScrapMap = {};
     if (Array.isArray(data.ccmn_scrap)) {
