@@ -677,6 +677,19 @@ def main():
         json.dump({"updated": today, "items": spot_hist_items}, f_sh, ensure_ascii=False, separators=(",", ":"))
     print(f"[{today}] 已写入 spot_history.json，共 {len(spot_hist_items)} 个品种")
 
+    # 9. 废品回收价近 1 年历史（scrap_history.json）+ 尝试回填生意社废钢/废纸与金光大道废纸历史
+    scrap_hist_data = load_scrap_history(today)
+    scrap_hist_items = update_scrap_history(
+        today,
+        store.get("ccmn_scrap", []),
+        store.get("waste_paper", []),
+        store.get("plastics", []),
+        scrap_hist_data,
+    )
+    with open("scrap_history.json", "w", encoding="utf-8") as f_sc:
+        json.dump({"updated": today, "items": scrap_hist_items}, f_sc, ensure_ascii=False, separators=(",", ":"))
+    print(f"[{today}] 已写入 scrap_history.json，共 {len(scrap_hist_items)} 个品种")
+
     with open("data.json", "w", encoding="utf-8") as f:
         json.dump(store, f, ensure_ascii=False, indent=2)
 
@@ -1230,6 +1243,185 @@ def backfill_100ppi_spot_history_1y(today_iso, items_map):
             except Exception:
                 pass
     return items_map
+
+def load_scrap_history(today_iso):
+    try:
+        with open("scrap_history.json", "r", encoding="utf-8") as f:
+            data = json.load(f)
+            if isinstance(data, dict) and isinstance(data.get("items"), dict):
+                return data
+    except (FileNotFoundError, ValueError):
+        pass
+    return {"updated": today_iso, "items": {}}
+
+
+def _upsert_scrap_hist(items_map, name, qdate, avg_val, low_val=None, high_val=None, unit="元/吨"):
+    if not name or not qdate or not isinstance(avg_val, (int, float)) or avg_val <= 0:
+        return False
+    arr = items_map.setdefault(name, [])
+    lo = round(float(low_val), 2) if isinstance(low_val, (int, float)) else round(float(avg_val), 2)
+    hi = round(float(high_val), 2) if isinstance(high_val, (int, float)) else round(float(avg_val), 2)
+    av = round(float(avg_val), 2)
+    for x in arr:
+        if isinstance(x, dict) and x.get("d") == qdate:
+            x["avg"] = av
+            x["l"] = lo
+            x["h"] = hi
+            x["u"] = unit
+            return False
+    arr.append({"d": qdate, "avg": av, "l": lo, "h": hi, "u": unit})
+    return True
+
+def _backfill_100ppi_scrap(today_iso, items_map):
+    # 仅在废钢基准价不足 30 天时尝试回填
+    steel_hist = items_map.get("废钢基准价（生意社）", [])
+    paper_hist = items_map.get("废纸基准价（生意社）", [])
+    need_steel = not isinstance(steel_hist, list) or len(steel_hist) < 30
+    need_paper = not isinstance(paper_hist, list) or len(paper_hist) < 30
+    if not (need_steel or need_paper):
+        return items_map
+
+    try:
+        from selenium import webdriver
+        from selenium.webdriver.chrome.options import Options
+    except ImportError:
+        print("未安装 selenium，跳过生意社废钢/废纸回填")
+        return items_map
+
+    import time
+    today_dt = datetime.date.fromisoformat(today_iso)
+    # 1) 从废纸频道 fz.100ppi.com 提取近期基准价
+    # 2) 从 top.100ppi.com 尝试按日回填近 1 年工作日废钢大宗榜
+    opts = Options()
+    opts.add_argument("--headless=new")
+    opts.add_argument("--no-sandbox")
+    opts.add_argument("--disable-dev-shm-usage")
+    opts.add_argument("--disable-gpu")
+
+    driver = None
+    added_steel = 0
+    added_paper = 0
+    try:
+        driver = webdriver.Chrome(options=opts)
+        driver.set_page_load_timeout(25)
+
+        if need_paper:
+            try:
+                driver.get("https://fz.100ppi.com/")
+                time.sleep(2.5)
+                html = driver.page_source
+                text = re.sub(r"\s+", " ", BeautifulSoup(html, "html.parser").get_text(" "))
+                print(f"生意社废纸频道长度: {len(html)}")
+                for m in re.finditer(r"(\d{1,2})月(\d{1,2})日\s*生意社废纸基准价为\s*(\d+(?:\.\d+)?)\s*元/吨", text):
+                    mo, d = int(m.group(1)), int(m.group(2))
+                    val = float(m.group(3))
+                    yr = today_dt.year if mo <= today_dt.month else today_dt.year - 1
+                    ds = f"{yr:04d}-{mo:02d}-{d:02d}"
+                    if _upsert_scrap_hist(items_map, "废纸基准价（生意社）", ds, val, unit="元/吨"):
+                        added_paper += 1
+            except Exception as e:
+                print(f"生意社废纸频道回填失败: {e}")
+
+        if need_steel:
+            try:
+                driver.get("https://top.100ppi.com/zdb/detail-day---13.html")
+                time.sleep(2.5)
+                html0 = driver.page_source
+                text0 = re.sub(r"\s+", " ", BeautifulSoup(html0, "html.parser").get_text(" "))
+                print(f"生意社钢铁大宗榜长度: {len(html0)}")
+                m_s = re.search(r"废钢\s+钢铁\s+(\d+(?:\.\d+)?)", text0)
+                m_d = re.search(r"(20\d{2})年(\d{1,2})月(\d{1,2})日", text0)
+                if m_s and m_d:
+                    ds0 = f"{int(m_d.group(1)):04d}-{int(m_d.group(2)):02d}-{int(m_d.group(3)):02d}"
+                    if _upsert_scrap_hist(items_map, "废钢基准价（生意社）", ds0, float(m_s.group(1)), unit="元/吨"):
+                        added_steel += 1
+
+                # 按工作日分批回填 top.100ppi.com 钢铁大宗榜历史页
+                existing_steel = {x.get("d") for x in items_map.get("废钢基准价（生意社）", []) if isinstance(x, dict)}
+                weekdays = [
+                    (today_dt - datetime.timedelta(days=i)).isoformat()
+                    for i in range(1, 366)
+                    if (today_dt - datetime.timedelta(days=i)).weekday() < 5
+                    and (today_dt - datetime.timedelta(days=i)).isoformat() not in existing_steel
+                ]
+                # 取最近 60 个工作日先做快速验证，避免单次超时
+                batch_size = 12
+                for start in range(0, len(weekdays), batch_size):
+                    batch = weekdays[start : start + batch_size]
+                    js = """
+                    const dates = arguments[0];
+                    const done = arguments[arguments.length - 1];
+                    Promise.all(dates.map(async d => {
+                      const compact = d.replace(/-/g, '');
+                      try {
+                        const r = await fetch('/zdb/detail-day-' + compact + '-13.html', { credentials: 'include' });
+                        if (!r.ok) return { d, html: '' };
+                        return { d, html: await r.text() };
+                      } catch (e) {
+                        return { d, html: '' };
+                      }
+                    })).then(done);
+                    """
+                    res = driver.execute_async_script(js, batch)
+                    if not isinstance(res, list):
+                        continue
+                    for entry in res:
+                        ds = entry.get("d")
+                        html_day = entry.get("html") or ""
+                        if len(html_day) < 1000:
+                            continue
+                        t = re.sub(r"\s+", " ", BeautifulSoup(html_day, "html.parser").get_text(" "))
+                        m_val = re.search(r"废钢\s+钢铁\s+(\d+(?:\.\d+)?)", t)
+                        if m_val:
+                            val = float(m_val.group(1))
+                            if 800 <= val <= 6000:
+                                if _upsert_scrap_hist(items_map, "废钢基准价（生意社）", ds, val, unit="元/吨"):
+                                    added_steel += 1
+            except Exception as e:
+                print(f"生意社废钢回填失败: {e}")
+
+        print(f"[{today_iso}] 生意社废品回填完成：废钢新增 {added_steel} 条，废纸新增 {added_paper} 条")
+    except Exception as e:
+        print(f"[{today_iso}] 生意社废品回填启动失败: {e}")
+    finally:
+        if driver:
+            try:
+                driver.quit()
+            except Exception:
+                pass
+    return items_map
+
+
+def update_scrap_history(today_iso, ccmn_scrap, waste_paper, plastics, scrap_hist_data):
+    items_map = scrap_hist_data.get("items", {})
+    items_map = _backfill_100ppi_scrap(today_iso, items_map)
+
+    for group in (ccmn_scrap, waste_paper, plastics):
+        if not isinstance(group, list):
+            continue
+        for it in group:
+            if not isinstance(it, dict):
+                continue
+            name = it.get("name")
+            avg = it.get("avg")
+            qdate = it.get("date") or today_iso
+            unit = it.get("unit") or "元/吨"
+            if name and isinstance(avg, (int, float)) and avg > 0:
+                _upsert_scrap_hist(items_map, name, qdate, avg, it.get("low"), it.get("high"), unit)
+
+    cutoff = (datetime.date.fromisoformat(today_iso) - datetime.timedelta(days=365)).isoformat()
+    cleaned = {}
+    for name, arr in items_map.items():
+        if not isinstance(arr, list):
+            continue
+        dedup = {}
+        for x in arr:
+            if isinstance(x, dict) and x.get("d") and x["d"] >= cutoff:
+                dedup[x["d"]] = x
+        cleaned[name] = [dedup[d] for d in sorted(dedup.keys())][-260:]
+    return cleaned
+
+
 
     
 if __name__ == "__main__":
