@@ -2,8 +2,8 @@ name: Daily Scrap Price Update
 
 on:
   schedule:
-    # 每天北京时间 09:00 自动运行（UTC 01:00）
-    - cron: '0 1 * * *'
+    # 每天北京时间 10:00 自动运行 (UTC 02:00)
+    - cron: '0 2 * * *'
   workflow_dispatch: # 支持在 GitHub 页面手动点一次立即更新
 
 permissions:
