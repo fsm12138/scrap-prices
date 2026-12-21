@@ -635,6 +635,16 @@ def main():
     print(f"[{today}] 新增源汇总：佛山废料 {len(ccmn_scrap)} 项，LME国际期货 {len(lme_items)} 项，废旧黄板纸 {'1' if paper_item else '0'} 项")
 
     
+    # 7. 国内金属期货主力近 1 年历史日 K（新浪财经）
+    futures_history_items = fetch_domestic_futures_history_1y(today)
+    futures_history = {
+        "updated": today,
+        "items": futures_history_items,
+    }
+    with open("futures_history.json", "w", encoding="utf-8") as f_hist:
+        json.dump(futures_history, f_hist, ensure_ascii=False, separators=(",", ":"))
+    print(f"[{today}] 已写入 futures_history.json，共 {len(futures_history_items)} 个品种")
+
     with open("data.json", "w", encoding="utf-8") as f:
         json.dump(store, f, ensure_ascii=False, indent=2)
 
@@ -894,6 +904,49 @@ def _old_fetch_baiinfo_paper(today_iso):
     except Exception as e:
         print(f"百川盈孚废纸抓取失败 {url}: {e}")
         return None
+
+
+def fetch_domestic_futures_history_1y(today_iso):
+    cutoff = (datetime.date.fromisoformat(today_iso) - datetime.timedelta(days=365)).isoformat()
+    result = {}
+    headers = {**HEADERS, "Referer": "https://finance.sina.com.cn/"}
+    for nf_sym, name, _ in SINA_FUTURES_SYMBOLS:
+        sym = nf_sym.replace("nf_", "")
+        url = (
+            f"https://stock2.finance.sina.com.cn/futures/api/jsonp.php/"
+            f"var%20_{sym}=/InnerFuturesNewService.getDailyKLine?symbol={sym}"
+        )
+        try:
+            resp = requests.get(url, headers=headers, timeout=15)
+            resp.raise_for_status()
+            text = resp.text.strip()
+            start = text.find("[")
+            end = text.rfind("]")
+            if start == -1 or end == -1 or end <= start:
+                print(f"[{today_iso}] 期货历史 {name}({sym}) 未匹配到 JSON 数组")
+                result[name] = []
+                continue
+            rows = json.loads(text[start : end + 1])
+            items = []
+            for row in rows:
+                d = str(row.get("d", "")).strip()
+                if not d or d < cutoff:
+                    continue
+                items.append({
+                    "d": d,
+                    "o": _to_num(row.get("o")),
+                    "h": _to_num(row.get("h")),
+                    "l": _to_num(row.get("l")),
+                    "c": _to_num(row.get("c")),
+                    "v": int(_to_num(row.get("v"), 0) or 0),
+                })
+            items = items[-260:]
+            result[name] = items
+            print(f"[{today_iso}] 期货历史 {name}({sym}): {len(items)} 天")
+        except Exception as e:
+            print(f"[{today_iso}] 期货历史 {name}({sym}) 抓取失败: {e}")
+            result[name] = []
+    return result
 
 
 if __name__ == "__main__":
