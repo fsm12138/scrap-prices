@@ -616,8 +616,9 @@ def fetch_ccmn_scrap(today_iso):
                 if not isinstance(row, dict): continue
                 pname = str(row.get("productSortName") or row.get("productName") or row.get("name") or "").strip()
                 norm = re.sub(r"\s+", "", pname)
-                for kw, disp_name, spec in CCMN_SCRAP_TARGETS:
-                    if disp_name in seen_disp or kw != norm: continue
+                for _alias in [{kw: (disp, spec) for kw, disp, spec in CCMN_SCRAP_TARGETS}]:
+                    if not norm or norm in seen_disp: continue
+                       disp_name, spec = _alias.get(norm, (pname, pname)); cat = "不锈钢" if ("不锈钢" in pname or any(k in pname for k in ("304", "316", "201", "202", "430"))) else "废铜" if "铜" in pname else "废铝" if ("铝" in pname or "6063" in pname or "易拉罐" in pname) else "废锌" if "锌" in pname else "废铁" if "铁" in pname else "废钢" if any(k in pname for k in ("钢", "重废", "中废", "统废", "冲花", "边角料", "刨丝")) else "废铅" if "铅" in pname else "废旧金属" 
                     low = _to_num(row.get("lowPrice") or row.get("minPrice") or row.get("low"))
                     high = _to_num(row.get("highPrice") or row.get("maxPrice") or row.get("high"))
                     avg = _to_num(row.get("avgPrice") or row.get("averagePrice") or row.get("avg") or row.get("price"))
@@ -633,7 +634,7 @@ def fetch_ccmn_scrap(today_iso):
                     qraw = str(row.get("publishDate") or row.get("priceDate") or row.get("date") or today_iso)
                     md = re.search(r"(20\d{2})[-/](\d{1,2})[-/](\d{1,2})", qraw)
                     qdate = f"{int(md.group(1)):04d}-{int(md.group(2)):02d}-{int(md.group(3)):02d}" if md else today_iso
-                    results.append({"cat": "废旧金属", "name": disp_name, "spec": f"长江有色 · {spec}", "low": round(low, 2), "high": round(high, 2), "avg": round(avg, 2), "prev": round(avg - chg, 2), "chg": round(chg, 2), "unit": "元/吨", "date": qdate, "source": url})
+                    results.append({"cat": cat, "raw_name": pname, "name": disp_name, "spec": f"长江有色 · {spec}", "low": round(low, 2), "high": round(high, 2), "avg": round(avg, 2), "prev": round(avg - chg, 2), "chg": round(chg, 2), "unit": "元/吨", "date": qdate, "source": "长江有色·佛山", "source_url": url})
                     seen_disp.add(disp_name)
                     break
             print(f"佛山废料抓取到 {len(results)} 项")
