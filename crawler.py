@@ -539,7 +539,7 @@ def main():
     store["history"] = {d: store["history"][d] for d in keep_dates}
     # 4. 新增：佛山金属废料（长江有色，元/吨）
     ccmn_scrap = fetch_ccmn_scrap(today)
-    store["ccmn_scrap"] = ccmn_scrap
+    ccmn_scrap = merge_keep_last_real(ccmn_scrap, store.get("ccmn_scrap", [])); store["ccmn_scrap"] = ccmn_scrap
     for it in ccmn_scrap:
         if it.get("date") == today:
             store["history"][today][it["name"]] = it["avg"]
@@ -554,7 +554,7 @@ def main():
                 store["history"][today][it["name"]] = it["avg"]
 
     # 6. 新增：百川盈孚废旧黄板纸（元/吨）
-    paper_item = fetch_baiinfo_paper(today)
+    paper_item = fetch_baiinfo_paper(today); _mp = merge_keep_last_real([paper_item] if paper_item else [], [store["waste_paper"]] if isinstance(store.get("waste_paper"), dict) else store.get("waste_paper", [])); paper_item = _mp[0] if _mp else None
     if paper_item:
         store["waste_paper"] = paper_item
         if paper_item.get("date") == today:
@@ -570,17 +570,16 @@ def main():
         f"现货 {len(store['spot'])} 项，期货 {len(store['futures'])} 项"
     )
 
-CCMN_SCRAP_TARGETS = [("1#光亮铜线", "光亮紫铜线", "1#光亮铜线"), ("黄杂铜", "黄杂铜", "黄杂铜"), ("国产洁净6063旧料", "型材铝(6063旧料)", "国产洁净6063旧料"), ("304回炉边料", "304不锈钢废料", "304回炉边料"), ("重废(佛山)", "重废钢", "重废(佛山)"), ("重废(上海)", "重废钢", "重废(上海)")]
 SINA_LME_SYMBOLS = [("hf_CAD", "伦铜", "LME国际"), ("hf_AHD", "伦铝", "LME国际"), ("hf_ZSD", "伦锌", "LME国际"), ("hf_PBD", "伦铅", "LME国际"), ("hf_NID", "伦镍", "LME国际"), ("hf_SND", "伦锡", "LME国际")]
-
+CCMN_SCRAP_TARGETS = [("1#\u5149\u4eae\u94dc\u7ebf", "\u5149\u4eae\u7d2b\u94dc\u7ebf", "1#\u5149\u4eae\u94dc\u7ebf"),("\u9ec4\u6742\u94dc", "\u9ec4\u6742\u94dc", "\u9ec4\u6742\u94dc"),("\u56fd\u4ea7\u6d01\u51c06063\u65e7\u6599", "\u5272\u80f6\u94dd\u7ebf/\u94dd\u578b\u6750", "\u56fd\u4ea7\u6d01\u51c06063\u65e7\u6599"),("304\u56de\u7089\u8fb9\u6599", "304\u56de\u7089\u8fb9\u6599", "304\u56de\u7089\u8fb9\u6599"),("\u91cd\u5e9f(\u4f5b\u5c71)", "\u91cd\u5e9f/\u94a2\u7b4b\u5934", "\u91cd\u5e9f(\u4f5b\u5c71)"),("\u91cd\u5e9f(\u4e0a\u6d77)", "\u91cd\u5e9f/\u94a2\u7b4b\u5934", "\u91cd\u5e9f(\u4e0a\u6d77)"),("\u7834\u788e\u751f\u94dd", "\u5408\u91d1\u94dd/\u7834\u788e\u751f\u94dd", "\u7834\u788e\u751f\u94dd")]
 def _to_num(v, default=None):
     if v is None: return default
     m = re.search(r"[+-]?\d+(?:\.\d+)?", str(v).replace(",", ""))
     return float(m.group(0)) if m else default
-
-def fetch_ccmn_scrap(today_iso):
-    base = "https://m.ccmn.cn/mhangqing/"
-    url = base + "mfsfl/"
+CCMN_SCRAP_MARKETS = [("mfsfl", "\u957f\u6c5f\u6709\u8272\u00b7\u4f5b\u5c71"), ("mshfl", "\u957f\u6c5f\u6709\u8272\u00b7\u4e0a\u6d77")]
+def merge_keep_last_real(new_items, old_items): m = {}; _ol = old_items if isinstance(old_items, list) else ([old_items] if old_items else []); _nl = new_items if isinstance(new_items, list) else ([new_items] if new_items else []); [m.update({(x.get("source",""), x.get("raw_name") or x.get("name","")): x}) for x in _ol + _nl if isinstance(x, dict) and (x.get("avg") or 0) > 0]; return list(m.values())
+def _fetch_ccmn_one(today_iso, mcode, src_name):
+    base = "https://m.ccmn.cn/mhangqing/"; url = base + mcode + "/"
     with requests.Session() as session:
         session.headers.update(HEADERS)
         try:
@@ -618,7 +617,7 @@ def fetch_ccmn_scrap(today_iso):
                 norm = re.sub(r"\s+", "", pname)
                 for _alias in [{kw: (disp, spec) for kw, disp, spec in CCMN_SCRAP_TARGETS}]:
                     if not norm or norm in seen_disp: continue
-                      disp_name, spec = _alias.get(norm, (pname, pname)); cat = "不锈钢" if ("不锈钢" in pname or any(k in pname for k in ("304", "316", "201", "202", "430"))) else "废铜" if "铜" in pname else "废铝" if ("铝" in pname or "6063" in pname or "易拉罐" in pname) else "废锌" if "锌" in pname else "废铁" if "铁" in pname else "废钢" if any(k in pname for k in ("钢", "重废", "中废", "统废", "冲花", "边角料", "刨丝")) else "废铅" if "铅" in pname else "废旧金属" 
+                    disp_name, spec = _alias.get(norm, (pname, pname)); cat = "不锈钢" if ("不锈钢" in pname or any(k in pname for k in ("304", "316", "201", "202", "430"))) else "废铜" if "铜" in pname else "废铝" if ("铝" in pname or "6063" in pname or "易拉罐" in pname) else "废锌" if "锌" in pname else "废铁" if "铁" in pname else "废钢" if any(k in pname for k in ("钢", "重废", "中废", "统废", "冲花", "边角料", "刨丝")) else "废铅" if "铅" in pname else "废旧金属" 
                     low = _to_num(row.get("lowPrice") or row.get("minPrice") or row.get("low"))
                     high = _to_num(row.get("highPrice") or row.get("maxPrice") or row.get("high"))
                     avg = _to_num(row.get("avgPrice") or row.get("averagePrice") or row.get("avg") or row.get("price"))
@@ -635,12 +634,13 @@ def fetch_ccmn_scrap(today_iso):
                     md = re.search(r"(20\d{2})[-/](\d{1,2})[-/](\d{1,2})", qraw)
                     qdate = f"{int(md.group(1)):04d}-{int(md.group(2)):02d}-{int(md.group(3)):02d}" if md else today_iso
                     results.append({"cat": cat, "raw_name": pname, "name": disp_name, "spec": f"长江有色 · {spec}", "low": round(low, 2), "high": round(high, 2), "avg": round(avg, 2), "prev": round(avg - chg, 2), "chg": round(chg, 2), "unit": "元/吨", "date": qdate, "source": "长江有色·佛山", "source_url": url})
-                    seen_disp.add(disp_name)
+                    seen_disp.add(disp_name); results[-1]["source"] = src_name
                     break
             print(f"佛山废料抓取到 {len(results)} 项")
             if results: return results
     return []
-
+def fetch_ccmn_scrap(today_iso): out = []; [out.extend(_fetch_ccmn_one(today_iso, mc, sn)) for mc, sn in CCMN_SCRAP_MARKETS]; print(f"CCMN scrap total: {len(out)}"); return out
+    
 def fetch_sina_lme_futures(today_iso):
     codes = ",".join(sym for sym, _, _ in SINA_LME_SYMBOLS)
     url = f"https://hq.sinajs.cn/list={codes}"
