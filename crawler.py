@@ -217,18 +217,17 @@ def fetch_ccmn_spot(today_iso):
     try:
         resp = requests.get(url, headers=HEADERS, timeout=15)
         resp.encoding = resp.apparent_encoding or "utf-8"
-        title_m = re.search(r"<title[^>]*>(.*?)</title>", resp.text, re.I | re.S)
-        title = re.sub(r"\s+", " ", title_m.group(1)).strip() if title_m else ""
-        print(f"长江现货状态: HTTP {resp.status_code}, 长度 {len(resp.text)}, 标题: {title[:40]}")
-        print("DIAG_HAS_1COPPER:", "1#铜" in resp.text, "HAS_CCMN:", "长江现货" in resp.text)
-        pos = resp.text.find("1#铜")
-        if pos != -1:
-            print(f"DIAG_1COPPER_CTX:\n{resp.text[max(0, pos-250):pos+250]}")
-        else:
-            scripts = "\n".join(m.group(0) for m in re.finditer(r"<script[^>]*>.*?</script>", resp.text, re.I | re.S))
-            urls = re.findall(r'(?:https?://[^\s"\'<>)]+|/[a-zA-Z0-9_./?=&-]+)', scripts)
-            hits = [u for u in dict.fromkeys(urls) if re.search(r"ajax|api|market|cjxh|list|data|json", u, re.I)]
-            print("DIAG_SCRIPT_URLS:\n" + "\n".join(hits[:10]))
+        js_url = "https://mstatic.ccmn.cn/static/js/dataNew.js?v=20261029"
+        js_resp = requests.get(js_url, headers=HEADERS, timeout=15)
+        js_resp.encoding = js_resp.apparent_encoding or "utf-8"
+        js_text = js_resp.text
+        print(f"DIAG_JS_STATUS: HTTP {js_resp.status_code}, len={len(js_text)}")
+        kw = r"ajax|api|market|cjxh|price|spot|hangqing|get|list|data"
+        urls = re.findall(r'(?:https?://[^\s"\'<>)]+|/[a-zA-Z0-9_./?=&-]+)', js_text)
+        hits = [u for u in dict.fromkeys(urls) if re.search(kw, u, re.I)]
+        print("DIAG_JS_URLS:\n" + "\n".join(hits[:25]))
+        ctx = list(dict.fromkeys(re.sub(r"\s+", " ", js_text[max(0, m.start()-60):m.end()+80]).strip() for m in re.finditer(kw, js_text, re.I)))
+        print("DIAG_JS_CTX:\n" + "\n".join(f"[{i+1}] {s}" for i, s in enumerate(ctx[:25])))
         items = parse_ccmn_spot_from_html(resp.text, today_iso)
         print(f"长江现货抓取到 {len(items)} 项")
         return items
