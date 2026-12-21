@@ -618,7 +618,7 @@ def fetch_ccmn_scrap(today_iso):
                 norm = re.sub(r"\s+", "", pname)
                 for _alias in [{kw: (disp, spec) for kw, disp, spec in CCMN_SCRAP_TARGETS}]:
                     if not norm or norm in seen_disp: continue
-                       disp_name, spec = _alias.get(norm, (pname, pname)); cat = "不锈钢" if ("不锈钢" in pname or any(k in pname for k in ("304", "316", "201", "202", "430"))) else "废铜" if "铜" in pname else "废铝" if ("铝" in pname or "6063" in pname or "易拉罐" in pname) else "废锌" if "锌" in pname else "废铁" if "铁" in pname else "废钢" if any(k in pname for k in ("钢", "重废", "中废", "统废", "冲花", "边角料", "刨丝")) else "废铅" if "铅" in pname else "废旧金属" 
+                      disp_name, spec = _alias.get(norm, (pname, pname)); cat = "不锈钢" if ("不锈钢" in pname or any(k in pname for k in ("304", "316", "201", "202", "430"))) else "废铜" if "铜" in pname else "废铝" if ("铝" in pname or "6063" in pname or "易拉罐" in pname) else "废锌" if "锌" in pname else "废铁" if "铁" in pname else "废钢" if any(k in pname for k in ("钢", "重废", "中废", "统废", "冲花", "边角料", "刨丝")) else "废铅" if "铅" in pname else "废旧金属" 
                     low = _to_num(row.get("lowPrice") or row.get("minPrice") or row.get("low"))
                     high = _to_num(row.get("highPrice") or row.get("maxPrice") or row.get("high"))
                     avg = _to_num(row.get("avgPrice") or row.get("averagePrice") or row.get("avg") or row.get("price"))
