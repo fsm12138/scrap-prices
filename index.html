@@ -102,10 +102,10 @@
     <h1>废品回收站分类价格</h1>
     <div class="subtitle">常见货品 8 大类：废钢·废铜·废铝·废纸·废塑料·不锈钢·废铁·废锌 · 全国参考报价 · 每日更新</div>
     <div class="meta-bar">
-      <span class="chip">数据来源：<b>中国废品回收网、长江有色、Mysteel 等公开渠道</b></span>
+      <span class="chip">数据来源：<b>91再生、长江有色、百川盈孚、新浪财经等公开渠道</b></span>
       <span class="chip">涨跌：<span style="color:var(--up)">红涨</span> / <span style="color:var(--down)">绿跌</span></span>
       <span class="chip">涨跌计算：<b>今日 − 前日</b></span>
-      <span class="chip">计价单位：<b>元/斤</b></span>
+      <span class="chip">计价单位：<b>元/斤 ↔ 元/吨</b></span>
     </div>
   </header>
 
@@ -129,13 +129,19 @@
       <option value="废锌">废锌</option>
       <option value="有色现货">有色现货</option>
       <option value="金属期货">金属期货</option>
+      <option value="LME国际">LME国际</option>
+    </select>
+    <label style="margin-left:6px">单位：</label>
+    <select id="unitSel" onchange="renderAll()">
+      <option value="元/斤">元/斤</option>
+      <option value="元/吨">元/吨</option>
     </select>
     <button class="btn primary" id="btnRefresh" onclick="refreshData()">🔄 刷新最新数据</button>
-    <button class="btn" onclick="showAbout()">ℹ️ 说明</button>
+    <button class="btn" onclick="showAbout()">ℹ 说明</button>
   </div>
 
   <div class="notice" id="notice" style="display:none;">
-    ⚠️ 部分数据源有反爬限制，自动抓取可能失败。本页内置最近一次基准数据，刷新失败时仍会显示基准数据。价格为回收站参考价，实际成交以当地站点看货称重为准。
+    ⚠ 部分数据源有反爬限制，自动抓取可能失败。本页内置最近一次基准数据，刷新失败时仍会显示基准数据。价格为回收站参考价，实际成交以当地站点看货称重为准。
   </div>
 
   <section>
@@ -317,7 +323,16 @@ function genHistory(base, seed){
 }
 let MARKET_ITEMS = [];
 let scrapQuotes = {};
+let ccmnScrapMap = {};
+let wastePaperQuote = null;
 const trackedScrap = new Set(["光亮紫铜线", "黄铜统货", "重废/钢筋头", "黄板纸箱(A级)"]);
+const CCMN_NAME_MAP = {
+  "光亮紫铜线": "光亮紫铜线",
+  "黄杂铜": "黄杂铜",
+  "型材铝(6063旧料)": "割胶铝线/铝型材",
+  "304不锈钢废料": "304回炉边料",
+  "重废钢": "重废/钢筋头"
+};
 const HIST_CACHE = {};
 function getHistory(name, base){
   const key = name + "|" + Math.round(base * 100);
@@ -335,8 +350,45 @@ function calcPrevAndChg(name, base){
 }
 
 // ================= 工具函数 =================
+function currentUnit(){
+  const el = document.getElementById("unitSel");
+  return el ? el.value : "元/斤";
+}
+function isRmbUnit(unit){
+  return unit === "元/斤" || unit === "元/吨";
+}
+function convertPrice(val, fromUnit, toUnit){
+  if (typeof val !== "number" || !Number.isFinite(val)) return val;
+  if (!isRmbUnit(fromUnit) || !isRmbUnit(toUnit) || fromUnit === toUnit) return val;
+  return fromUnit === "元/吨" ? val / 2000 : val * 2000;
+}
+function fmtPrice(n, unit){
+  if (typeof n !== "number" || !Number.isFinite(n)) return "—";
+  if (unit === "元/吨" || unit === "美元/吨") {
+    const r = Math.round(n * 10) / 10;
+    if (Math.abs(r - Math.round(r)) < 1e-6) return Math.round(r).toLocaleString("zh-CN");
+    return r.toLocaleString("zh-CN", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  }
+  // 元/斤：保留 2~3 位小数
+  const r3 = Math.round(n * 1000) / 1000;
+  const r2 = Math.round(n * 100) / 100;
+  return Math.abs(r3 - r2) > 1e-6 ? r3.toFixed(3) : r2.toFixed(2);
+}
+function fmtChg(v, unit){
+  if (typeof v !== "number" || !Number.isFinite(v)) return "—";
+  const sign = v > 0 ? "+" : "";
+  if (unit === "元/吨" || unit === "美元/吨") {
+    const r = Math.round(v * 10) / 10;
+    if (Math.abs(r) < 1e-6) return "0";
+    if (Math.abs(r - Math.round(r)) < 1e-6) return sign + Math.round(r).toLocaleString("zh-CN");
+    return sign + r.toLocaleString("zh-CN", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  }
+  const r3 = Math.round(v * 1000) / 1000;
+  if (Math.abs(r3) < 1e-6) return "0.00";
+  const r2 = Math.round(v * 100) / 100;
+  return sign + (Math.abs(r3 - r2) > 1e-6 ? r3.toFixed(3) : r2.toFixed(2));
+}
 function fmtNum(n){
-  // 根据数值大小智能格式化：>=100 显示整数，否则保留两位小数
   return n >= 100 ? Math.round(n).toLocaleString("zh-CN") : n.toFixed(2);
 }
 function chgClass(v){ return v > 0 ? "up" : (v < 0 ? "down" : "flat"); }
@@ -424,55 +476,121 @@ function renderGrades(){
   const factor = currentFactor();
   const regionName = currentRegionName();
   const catFilter = document.getElementById("catSel").value;
-  document.getElementById("regionTag").textContent = regionName + " · 单位见各行" + (document.getElementById("countySel").value ? "（区县估算）" : "");
+  const targetUnit = currentUnit();
+  document.getElementById("regionTag").textContent = regionName + " · 当前单位：" + targetUnit + "（LME国际保持美元/吨）" + (document.getElementById("countySel").value ? " · 区县估算" : "");
 
   const tbody = document.querySelector("#gradeTable tbody");
   tbody.innerHTML = "";
 
   const marketRows = MARKET_ITEMS.filter(m => catFilter === "全部" || m.cat === catFilter);
-  const scrapRows = (catFilter === "有色现货" || catFilter === "金属期货")
+  const scrapRows = (catFilter === "有色现货" || catFilter === "金属期货" || catFilter === "LME国际")
     ? []
     : (catFilter === "全部" ? ITEMS : ITEMS.filter(i => i.cat === catFilter));
 
   marketRows.forEach(m => {
     const tr = document.createElement("tr");
-    const tagCls = m.cat === "金属期货" ? "grade-tag hot" : "grade-tag";
+    const tagCls = (m.cat === "金属期货" || m.cat === "LME国际") ? "grade-tag hot" : "grade-tag";
     const rowDate = m.date || DATE_TODAY;
-    const low = typeof m.low === "number" ? m.low : m.avg;
-    const high = typeof m.high === "number" ? m.high : m.avg;
-    const prev = typeof m.prev === "number" ? m.prev : m.avg;
-    const chg = typeof m.chg === "number" ? m.chg : 0;
+    const baseUnit = m.unit || "元/吨";
+    const displayUnit = isRmbUnit(baseUnit) ? targetUnit : baseUnit;
+    const low = convertPrice(typeof m.low === "number" ? m.low : m.avg, baseUnit, displayUnit);
+    const high = convertPrice(typeof m.high === "number" ? m.high : m.avg, baseUnit, displayUnit);
+    const avg = convertPrice(m.avg, baseUnit, displayUnit);
+    const prev = convertPrice(typeof m.prev === "number" ? m.prev : m.avg, baseUnit, displayUnit);
+    const chg = convertPrice(typeof m.chg === "number" ? m.chg : 0, baseUnit, displayUnit);
     tr.innerHTML = `
       <td><span class="${tagCls}">${m.cat}</span></td>
       <td>${m.name}</td>
       <td style="color:var(--text-dim)">${m.spec || "—"}</td>
-      <td class="num">${fmtNum(low)}-${fmtNum(high)}</td>
-      <td class="num" style="font-weight:700">${fmtNum(m.avg)}</td>
-      <td class="num" style="color:var(--text-dim)">${fmtNum(prev)}</td>
-      <td class="num ${chgClass(chg)}">${chgText(chg)}</td>
-      <td style="color:var(--text-dim)">${m.unit || "元/吨"}</td>
+      <td class="num">${fmtPrice(low, displayUnit)}-${fmtPrice(high, displayUnit)}</td>
+      <td class="num" style="font-weight:700">${fmtPrice(avg, displayUnit)}</td>
+      <td class="num" style="color:var(--text-dim)">${fmtPrice(prev, displayUnit)}</td>
+      <td class="num ${chgClass(chg)}">${fmtChg(chg, displayUnit)}</td>
+      <td style="color:var(--text-dim)">${displayUnit}</td>
       <td style="color:var(--text-dim)">${rowDate}</td>
       <td style="color:var(--text-dim);font-size:11px">来源报价</td>
     `;
     tbody.appendChild(tr);
   });
 
+  const today = new Date().toLocaleDateString("sv-SE", {timeZone:"Asia/Shanghai"});
   scrapRows.forEach(g => {
+    const q = scrapQuotes[g.name];
+    const q91Valid = !!(q && q.date === today && Number.isFinite(q.avg));
+    const ext = ccmnScrapMap[g.name] || (g.name === "黄板纸箱(A级)" ? wastePaperQuote : null);
+    const extValid = !!(ext && Number.isFinite(ext.avg) && ext.date);
+
+    // 若同一品名已有当日 91再生 真实报价且日期不旧于 ccmn_scrap / waste_paper，则保留较新的当日真实报价
+    if (q91Valid && (!extValid || q.date >= ext.date)) {
+      const baseUnit = q.unit || "元/斤";
+      const displayUnit = isRmbUnit(baseUnit) ? targetUnit : baseUnit;
+      const low = convertPrice(q.low, baseUnit, displayUnit);
+      const high = convertPrice(q.high, baseUnit, displayUnit);
+      const avg = convertPrice(q.avg, baseUnit, displayUnit);
+      const tr = document.createElement("tr");
+      const tagCls = g.hot ? "grade-tag hot" : "grade-tag";
+      const srcName = q.source?.includes("zz91.com") ? "91再生" : "中国废品回收网";
+      const srcHtml = (q?.source?.startsWith("https://www.zgfeipin.cn/") || q?.source === "https://jiage.zz91.com/")
+        ? `<a href="${q.source}" target="_blank" rel="noopener noreferrer" title="${q.title || ""}" style="color:inherit">${srcName}</a>`
+        : "来源报价";
+      tr.innerHTML = `
+        <td><span class="${tagCls}">${g.cat}</span></td>
+        <td>${g.name}</td>
+        <td style="color:var(--text-dim)">${q.grade || g.spec}</td>
+        <td class="num">${fmtPrice(low, displayUnit)}-${fmtPrice(high, displayUnit)}</td>
+        <td class="num" style="font-weight:700">${fmtPrice(avg, displayUnit)}</td>
+        <td class="num" style="color:var(--text-dim)">—</td>
+        <td class="num flat">—</td>
+        <td style="color:var(--text-dim)">${displayUnit}</td>
+        <td style="color:var(--text-dim)">${q.date}</td>
+        <td style="color:var(--text-dim);font-size:11px">${srcHtml}</td>
+      `;
+      tbody.appendChild(tr);
+      return;
+    }
+
+    // 否则优先使用 ccmn_scrap / waste_paper 真实报价
+    if (extValid) {
+      const baseUnit = ext.unit || "元/吨";
+      const displayUnit = isRmbUnit(baseUnit) ? targetUnit : baseUnit;
+      const low = convertPrice(typeof ext.low === "number" ? ext.low : ext.avg, baseUnit, displayUnit);
+      const high = convertPrice(typeof ext.high === "number" ? ext.high : ext.avg, baseUnit, displayUnit);
+      const avg = convertPrice(ext.avg, baseUnit, displayUnit);
+      const prev = convertPrice(typeof ext.prev === "number" ? ext.prev : ext.avg, baseUnit, displayUnit);
+      const chg = convertPrice(typeof ext.chg === "number" ? ext.chg : 0, baseUnit, displayUnit);
+      const tr = document.createElement("tr");
+      const tagCls = g.hot ? "grade-tag hot" : "grade-tag";
+      const isBaiinfo = ext.source && ext.source.includes("baiinfo.com");
+      const srcName = isBaiinfo ? "百川盈孚" : "长江有色";
+      const srcHtml = (ext.source && ext.source.startsWith("https://"))
+        ? `<a href="${ext.source}" target="_blank" rel="noopener noreferrer" title="${ext.spec || srcName}" style="color:inherit">${srcName}</a>`
+        : srcName;
+      tr.innerHTML = `
+        <td><span class="${tagCls}">${g.cat}</span></td>
+        <td>${g.name}</td>
+        <td style="color:var(--text-dim)">${ext.spec || g.spec}</td>
+        <td class="num">${fmtPrice(low, displayUnit)}-${fmtPrice(high, displayUnit)}</td>
+        <td class="num" style="font-weight:700">${fmtPrice(avg, displayUnit)}</td>
+        <td class="num" style="color:var(--text-dim)">${fmtPrice(prev, displayUnit)}</td>
+        <td class="num ${chgClass(chg)}">${fmtChg(chg, displayUnit)}</td>
+        <td style="color:var(--text-dim)">${displayUnit}</td>
+        <td style="color:var(--text-dim)">${ext.date}</td>
+        <td style="color:var(--text-dim);font-size:11px">${srcHtml}</td>
+      `;
+      tbody.appendChild(tr);
+      return;
+    }
+
     if (trackedScrap.has(g.name)) {
-      const q = scrapQuotes[g.name];
-      const today = new Date().toLocaleDateString("sv-SE", {timeZone:"Asia/Shanghai"});
-      const valid = q?.date === today && Number.isFinite(q.avg);
       const row = tbody.insertRow();
-      for (const value of [g.cat, g.name, valid ? q.grade : g.spec,
-          valid ? fmtNum(q.low) + "-" + fmtNum(q.high) : "—",
-          valid ? fmtNum(q.avg) : "—", "—", "—", "元/斤", valid ? q.date : "暂无当日报价"]) {
+      for (const value of [g.cat, g.name, g.spec, "—", "—", "—", "—", targetUnit, "暂无当日报价"]) {
         row.insertCell().textContent = value;
       }
       const cell = row.insertCell();
       if (q?.source?.startsWith("https://www.zgfeipin.cn/") || q?.source === "https://jiage.zz91.com/") {
         const link = document.createElement("a");
         link.href = q.source;
-        link.textContent = valid ? (q.source.includes("zz91.com") ? "91再生" : "中国废品回收网") : "日期待核实";
+        link.textContent = "日期待核实";
         link.title = q.title;
         link.target = "_blank";
         link.rel = "noopener noreferrer";
@@ -481,22 +599,28 @@ function renderGrades(){
       }
       return;
     }
+
     const avgBase = g.base * factor;
     const spread = g.spread * factor;
     const { todayAvg, prevAvg, chg } = calcPrevAndChg(g.name, avgBase);
-    const low = todayAvg - spread;
-    const high = todayAvg + spread;
+    const baseUnit = g.unit || "元/斤";
+    const displayUnit = isRmbUnit(baseUnit) ? targetUnit : baseUnit;
+    const low = convertPrice(todayAvg - spread, baseUnit, displayUnit);
+    const high = convertPrice(todayAvg + spread, baseUnit, displayUnit);
+    const dAvg = convertPrice(todayAvg, baseUnit, displayUnit);
+    const dPrev = convertPrice(prevAvg, baseUnit, displayUnit);
+    const dChg = convertPrice(chg, baseUnit, displayUnit);
     const tr = document.createElement("tr");
     const tagCls = g.hot ? "grade-tag hot" : "grade-tag";
     tr.innerHTML = `
       <td><span class="${tagCls}">${g.cat}</span></td>
       <td>${g.name}</td>
       <td style="color:var(--text-dim)">${g.spec}</td>
-      <td class="num">${fmtNum(low)}-${fmtNum(high)}</td>
-      <td class="num" style="font-weight:700">${fmtNum(todayAvg)}</td>
-      <td class="num" style="color:var(--text-dim)">${fmtNum(prevAvg)}</td>
-      <td class="num ${chgClass(chg)}">${chgText(chg)}</td>
-      <td style="color:var(--text-dim)">${g.unit}</td>
+      <td class="num">${fmtPrice(low, displayUnit)}-${fmtPrice(high, displayUnit)}</td>
+      <td class="num" style="font-weight:700">${fmtPrice(dAvg, displayUnit)}</td>
+      <td class="num" style="color:var(--text-dim)">${fmtPrice(dPrev, displayUnit)}</td>
+      <td class="num ${chgClass(dChg)}">${fmtChg(dChg, displayUnit)}</td>
+      <td style="color:var(--text-dim)">${displayUnit}</td>
       <td style="color:var(--text-dim)">模拟参考</td>
       <td><button class="hist-btn" title="查看历史走势" onclick="openHist('${g.name}')">${histIconSvg()}</button></td>
     `;
@@ -522,15 +646,20 @@ function openHist(name){
   const avgBase = g.base * factor;
   const spread = g.spread * factor;
   const { todayAvg, prevAvg, chg } = calcPrevAndChg(g.name, avgBase);
-  const hist = getHistory(name, avgBase);
-  const low = todayAvg - spread, high = todayAvg + spread;
+  const histRaw = getHistory(name, avgBase);
+  const baseUnit = g.unit || "元/斤";
+  const displayUnit = isRmbUnit(baseUnit) ? currentUnit() : baseUnit;
+  const hist = histRaw.map(h => ({ d: h.d, v: convertPrice(h.v, baseUnit, displayUnit) }));
+  const low = convertPrice(todayAvg - spread, baseUnit, displayUnit);
+  const high = convertPrice(todayAvg + spread, baseUnit, displayUnit);
+  const dToday = convertPrice(todayAvg, baseUnit, displayUnit);
+  const dChg = convertPrice(chg, baseUnit, displayUnit);
   document.getElementById("histTitle").textContent = name + " · 近30天均价走势";
-  const chgSign = chg > 0 ? "+" : "";
   document.getElementById("histSub").textContent =
-    "地区：" + currentRegionName() + " · 今日区间 " + fmtNum(low) + "~" + fmtNum(high) +
-    " / 均价 " + fmtNum(todayAvg) + " / 涨跌 " + chgSign + chg.toFixed(2) + " " + g.unit + " · 参考模拟数据";
+    "地区：" + currentRegionName() + " · 今日区间 " + fmtPrice(low, displayUnit) + "~" + fmtPrice(high, displayUnit) +
+    " / 均价 " + fmtPrice(dToday, displayUnit) + " / 涨跌 " + fmtChg(dChg, displayUnit) + " " + displayUnit + " · 参考模拟数据";
 
-  const W = 580, H = 260, padL = 46, padR = 16, padT = 16, padB = 34;
+  const W = 580, H = 260, padL = 54, padR = 24, padT = 16, padB = 34;
   const vals = hist.map(h => h.v);
   const min = Math.min(...vals), max = Math.max(...vals);
   const range = (max - min) || 1;
@@ -546,7 +675,7 @@ function openHist(name){
     const yy = padT + (H-padT-padB)*t/4;
     const vv = max - range*t/4;
     grid += `<line x1="${padL}" y1="${yy}" x2="${W-padR}" y2="${yy}" stroke="#2c3744" stroke-width="1"/>`;
-    grid += `<text x="${padL-8}" y="${yy+4}" fill="#9aa7b4" font-size="10" text-anchor="end">${vv.toFixed(0)}</text>`;
+    grid += `<text x="${padL-8}" y="${yy+4}" fill="#9aa7b4" font-size="10" text-anchor="end">${fmtPrice(vv, displayUnit)}</text>`;
   }
   const xLabels = [[0, hist[0].d.slice(5)], [Math.floor((hist.length-1)/2), hist[Math.floor((hist.length-1)/2)].d.slice(5)], [hist.length-1, hist[hist.length-1].d.slice(5)]];
   xLabels.forEach(([i, lbl]) => {
@@ -561,10 +690,10 @@ function openHist(name){
   dots += `<circle cx="${padL}" cy="${y(first.v)}" r="3.5" fill="#f0453a"/>`;
   dots += `<circle cx="${lastX.toFixed(1)}" cy="${y(last.v)}" r="4.5" fill="#f0453a" stroke="#fff" stroke-width="1.5"/>`;
   dots += `<circle cx="${prevX.toFixed(1)}" cy="${y(prevPt.v)}" r="3.5" fill="#9aa7b4"/>`;
-  dots += `<text x="${(lastX+6).toFixed(1)}" y="${y(high)-4}" fill="#f0453a" font-size="10">${fmtNum(high)}</text>`;
-  dots += `<text x="${(lastX+6).toFixed(1)}" y="${y(low)+12}" fill="#f0453a" font-size="10">${fmtNum(low)}</text>`;
-  dots += `<text x="${(lastX+6).toFixed(1)}" y="${y(last.v)-6}" fill="#f0453a" font-size="11" font-weight="700">${fmtNum(last.v)}</text>`;
-  dots += `<text x="${(prevX-6).toFixed(1)}" y="${y(prevPt.v)-8}" fill="#9aa7b4" font-size="10" text-anchor="end">${fmtNum(prevPt.v)}</text>`;
+  dots += `<text x="${(lastX+6).toFixed(1)}" y="${y(high)-4}" fill="#f0453a" font-size="10">${fmtPrice(high, displayUnit)}</text>`;
+  dots += `<text x="${(lastX+6).toFixed(1)}" y="${y(low)+12}" fill="#f0453a" font-size="10">${fmtPrice(low, displayUnit)}</text>`;
+  dots += `<text x="${(lastX+6).toFixed(1)}" y="${y(last.v)-6}" fill="#f0453a" font-size="11" font-weight="700">${fmtPrice(last.v, displayUnit)}</text>`;
+  dots += `<text x="${(prevX-6).toFixed(1)}" y="${y(prevPt.v)-8}" fill="#9aa7b4" font-size="10" text-anchor="end">${fmtPrice(prevPt.v, displayUnit)}</text>`;
 
   document.getElementById("histChart").innerHTML =
     `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">${area}${grid}${line}${dots}</svg>`;
@@ -583,6 +712,14 @@ async function refreshData() {
     if (!res.ok) throw new Error("HTTP " + res.status);
     const data = await res.json();
     scrapQuotes = data.scrap_quotes || {};
+    ccmnScrapMap = {};
+    if (Array.isArray(data.ccmn_scrap)) {
+      data.ccmn_scrap.forEach(item => {
+        const mappedName = CCMN_NAME_MAP[item.name] || item.name;
+        ccmnScrapMap[mappedName] = item;
+      });
+    }
+    wastePaperQuote = (data.waste_paper && typeof data.waste_paper === "object") ? data.waste_paper : null;
     if (data.prices) {
       ITEMS.forEach(item => {
         if (typeof data.prices[item.name] === "number") {
@@ -595,7 +732,13 @@ async function refreshData() {
     MARKET_ITEMS = [...futures, ...spot];
     Object.keys(HIST_CACHE).forEach(k => delete HIST_CACHE[k]);
     renderAll();
-    const extra = (futures.length || spot.length) ? `（期货 ${futures.length} 项 · 现货 ${spot.length} 项）` : "";
+    const ccmnCount = Object.keys(ccmnScrapMap).length;
+    const extraParts = [];
+    if (futures.length) extraParts.push(`期货 ${futures.length} 项`);
+    if (spot.length) extraParts.push(`现货 ${spot.length} 项`);
+    if (ccmnCount) extraParts.push(`废料 ${ccmnCount} 项`);
+    if (wastePaperQuote) extraParts.push(`废纸 1 项`);
+    const extra = extraParts.length ? `（${extraParts.join(" · ")}）` : "";
     setRefreshTime(`抓取日期：${data.updated || DATE_TODAY}${extra}`);
   } catch (e) {
     document.getElementById("notice").style.display = "block";
@@ -611,9 +754,9 @@ function showAbout(){
     "废品回收站常见货品价格页\n\n" +
     "· 分类：废钢 / 废铜 / 废铝 / 废纸 / 废塑料 /\n" +
     "   不锈钢 / 废铁 / 废锌（共8大类）\n" +
-    "· 数据来源：中国废品回收网、长江有色、Mysteel 等\n" +
+    "· 数据来源：91再生、长江有色、百川盈孚、新浪财经等\n" +
     "   免费公开渠道\n" +
-    "· 计价单位：元/斤（回收站报给散户的主流口径）\n" +
+    "· 计价单位：支持 元/斤 ↔ 元/吨 实时换算（LME国际保持美元/吨）\n" +
     "· 价格：今日为区间（最低~最高），并显示当前均价\n" +
     "· 涨跌 = 今日均价 − 前日均价（红涨/绿跌）\n" +
     "· 地区：省→市→县三级联动，省/市为参考价，区县为估算\n" +
