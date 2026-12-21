@@ -593,9 +593,8 @@ def main():
     # 2. 国内金属现货（每天更新2次：开盘 & 收盘；午盘保留现货不覆盖）
     slot, should_update_spot = get_run_slot(today)
     spot_hist_data = load_spot_history(today)
-    need_backfill = len(spot_hist_data.get("items", {})) == 0 or any(
-        len(v) < 20 for k, v in spot_hist_data.get("items", {}).items() if k.startswith("长江现货")
-    )
+copper_hist = spot_hist_data.get("items", {}).get("铜现货", [])
+need_backfill = not isinstance(copper_hist, list) or len(copper_hist) < 100
     if should_update_spot or need_backfill:
         spot_items = fetch_100ppi_spot(today, prev_spot_map)
         ccmn_items = fetch_ccmn_spot(today)
@@ -1097,7 +1096,7 @@ def backfill_ccmn_spot_history_1y(today_iso, items_map):
 def update_spot_history(today_iso, spot_items, spot_hist_data, slot, need_backfill):
     items_map = spot_hist_data.get("items", {})
     if need_backfill:
-        items_map = backfill_ccmn_spot_history_1y(today_iso, items_map)
+        items_map = backfill_100ppi_spot_history_1y(today_iso, items_map)
 
     for it in spot_items:
         if not isinstance(it, dict) or not it.get("name") or not isinstance(it.get("avg"), (int, float)):
@@ -1134,5 +1133,104 @@ def update_spot_history(today_iso, spot_items, spot_hist_data, slot, need_backfi
         cleaned[name] = [dedup[d] for d in sorted(dedup.keys())][-260:]
     return cleaned
 
+def backfill_100ppi_spot_history_1y(today_iso, items_map):
+    try:
+        from selenium import webdriver
+        from selenium.webdriver.chrome.options import Options
+    except ImportError:
+        print("未安装 selenium，跳过生意社近1年历史回填")
+        return items_map
+
+    existing_dates = {
+        x.get("d")
+        for x in items_map.get("铜现货", [])
+        if isinstance(x, dict) and x.get("d")
+    }
+    today_dt = datetime.date.fromisoformat(today_iso)
+    weekdays = []
+    for i in range(1, 366):
+        d = today_dt - datetime.timedelta(days=i)
+        if d.weekday() < 5:
+            ds = d.isoformat()
+            if ds not in existing_dates:
+                weekdays.append(ds)
+
+    if not weekdays:
+        return items_map
+
+    print(f"[{today_iso}] 开始通过生意社回填近1年现货历史，待查工作日 {len(weekdays)} 天")
+    opts = Options()
+    opts.add_argument("--headless=new")
+    opts.add_argument("--no-sandbox")
+    opts.add_argument("--disable-dev-shm-usage")
+    opts.add_argument("--disable-gpu")
+
+    added_days = 0
+    added_rows = 0
+    driver = None
+    try:
+        driver = webdriver.Chrome(options=opts)
+        driver.set_page_load_timeout(30)
+        driver.get("https://www.100ppi.com/sf/")
+        import time
+        time.sleep(3)
+
+        # 分批在同源浏览器上下文里并发 fetch，绕过 JS 挑战且速度极快
+        batch_size = 15
+        for start in range(0, len(weekdays), batch_size):
+            batch = weekdays[start : start + batch_size]
+            js = """
+            const dates = arguments[0];
+            const done = arguments[arguments.length - 1];
+            Promise.all(dates.map(async d => {
+              try {
+                const r = await fetch('/sf/day-' + d + '.html', { credentials: 'include' });
+                if (!r.ok) return { d, html: '' };
+                const html = await r.text();
+                return { d, html };
+              } catch (e) {
+                return { d, html: '' };
+              }
+            })).then(done);
+            """
+            res = driver.execute_async_script(js, batch)
+            if not isinstance(res, list):
+                continue
+            for entry in res:
+                ds = entry.get("d")
+                html = entry.get("html") or ""
+                if len(html) < 2000:
+                    continue
+                parsed = parse_100ppi_spot_from_html(html, ds)
+                if not parsed:
+                    continue
+                added_days += 1
+                for row in parsed:
+                    qdate = row.get("date") or ds
+                    name = row["name"]
+                    arr = items_map.setdefault(name, [])
+                    if any(x.get("d") == qdate for x in arr):
+                        continue
+                    arr.append({
+                        "d": qdate,
+                        "o": row["avg"],
+                        "c": row["avg"],
+                        "l": row["low"],
+                        "h": row["high"],
+                        "avg": row["avg"],
+                    })
+                    added_rows += 1
+        print(f"[{today_iso}] 生意社近1年历史回填完成：有效天数 {added_days} 天，新增记录 {added_rows} 条")
+    except Exception as e:
+        print(f"[{today_iso}] 生意社近1年历史回填失败: {e}")
+    finally:
+        if driver:
+            try:
+                driver.quit()
+            except Exception:
+                pass
+    return items_map
+
+    
 if __name__ == "__main__":
     main()
