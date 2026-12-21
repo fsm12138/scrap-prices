@@ -484,6 +484,79 @@ def fetch_sina_futures(today_iso):
     return results
 
 
+from urllib.parse import urljoin
+
+JGDDEX_LIST_URL = "http://www.jgddex.com/web/news/news_list.jsp?parentid=45&classid=66&fg=111"
+JGDDEX_FALLBACK_URL = "http://www.jgddex.com/web/news/news_detail.jsp?parentid=45&classid=66&fg=111&infoid=59549"
+
+
+def _parse_jgddex_date(text, today_iso):
+    if not text:
+        return today_iso
+    m = re.search(r"(\d{4})\s*[-/年]\s*(\d{1,2})\s*[-/月]\s*(\d{1,2})\s*日?", text)
+    if m:
+        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if 1 <= mo <= 12 and 1 <= d <= 31:
+            return f"{y:04d}-{mo:02d}-{d:02d}"
+    m = re.search(r"(\d{1,2})\s*月\s*(\d{1,2})\s*日", text)
+    if m:
+        mo, d = int(m.group(1)), int(m.group(2))
+        if 1 <= mo <= 12 and 1 <= d <= 31:
+            return f"{today_iso[:4]}-{mo:02d}-{d:02d}"
+    return today_iso
+
+
+def fetch_jgddex_paper(today_iso):
+    targets = [
+        ("纯白双胶/打印纸", "白废纸参考价", ("混合白废纸", "页子纸A级", "页子纸"), 1000.0, 3500.0),
+        ("混合杂纸", "混合废纸参考价", ("混合废纸(统货)", "混合废纸（统货）", "混合废纸", "废杂纸", "大统货", "统货"), 800.0, 2500.0),
+    ]
+    candidate_urls = []
+    try:
+        resp = requests.get(JGDDEX_LIST_URL, headers=HEADERS, timeout=15)
+        resp.encoding = resp.apparent_encoding or "utf-8"
+        soup = BeautifulSoup(resp.text, "html.parser")
+        for a in soup.find_all("a", href=True):
+            href = a["href"].strip()
+            if "news_detail.jsp" in href and "infoid=" in href:
+                full = urljoin(JGDDEX_LIST_URL, href)
+                if full not in candidate_urls:
+                    candidate_urls.append(full)
+    except Exception as e:
+        print(f"金光大道纸业列表页抓取失败: {e}")
+    if JGDDEX_FALLBACK_URL not in candidate_urls:
+        candidate_urls.append(JGDDEX_FALLBACK_URL)
+    found = {}
+    for detail_url in candidate_urls[:5]:
+        try:
+            resp = requests.get(detail_url, headers=HEADERS, timeout=15)
+            resp.encoding = resp.apparent_encoding or "utf-8"
+            soup = BeautifulSoup(resp.text, "html.parser")
+            text = soup.get_text(" ", strip=True)
+            qdate = _parse_jgddex_date(text, today_iso)
+            for disp_name, spec, keywords, lo_b, hi_b in targets:
+                if disp_name in found:
+                    continue
+                for kw in keywords:
+                    pat = re.escape(kw) + r"[^\d]{0,30}(\d{3,4}(?:\.\d+)?)(?:\s*[-~至–—]\s*(\d{3,4}(?:\.\d+)?))?"
+                    m = re.search(pat, text)
+                    if not m:
+                        continue
+                    p1 = round(float(m.group(1)), 2)
+                    p2 = round(float(m.group(2)), 2) if m.group(2) else p1
+                    low_p, high_p = min(p1, p2), max(p1, p2)
+                    avg_p = round((low_p + high_p) / 2.0, 2)
+                    if lo_b <= avg_p <= hi_b:
+                        found[disp_name] = {"cat": "废旧纸类", "name": disp_name, "spec": spec, "low": low_p, "high": high_p, "avg": avg_p, "prev": avg_p, "chg": 0.0, "unit": "元/吨", "date": qdate, "source": "金光大道纸业", "source_url": detail_url}
+                        print(f"金光大道纸业抓取成功: {disp_name} ({kw}) {avg_p} 元/吨 ({qdate})")
+                        break
+            if len(found) == len(targets):
+                break
+        except Exception as e:
+            print(f"金光大道纸业详情页抓取失败 {detail_url}: {e}")
+    return list(found.values())
+
+
 def main():
     today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).date().isoformat()
     try:
@@ -554,7 +627,7 @@ def main():
                 store["history"][today][it["name"]] = it["avg"]
 
     # 6. 新增：百川盈孚废旧黄板纸（元/吨）
-    paper_items = merge_keep_last_real(fetch_baiinfo_paper(today), store.get("waste_paper", [])); store["waste_paper"] = paper_items; plastic_items = merge_keep_last_real(fetch_plastics(today), store.get("plastics", [])); store["plastics"] = plastic_items; [store["history"][today].__setitem__(it["name"], it["avg"]) for it in paper_items + plastic_items if it.get("date") == today]; print(f"[{today}] 废纸汇总: {len(paper_items)} 项, 样本: {json.dumps(paper_items[:2], ensure_ascii=False)}"); print(f"[{today}] 塑料汇总: {len(plastic_items)} 项, 样本: {json.dumps(plastic_items[:2], ensure_ascii=False)}"); paper_item = None
+    paper_items = merge_keep_last_real(fetch_baiinfo_paper(today) + fetch_jgddex_paper(today), store.get("waste_paper", [])); store["waste_paper"] = paper_items; plastic_items = merge_keep_last_real(fetch_plastics(today), store.get("plastics", [])); store["plastics"] = plastic_items; [store["history"][today].__setitem__(it["name"], it["avg"]) for it in paper_items + plastic_items if it.get("date") == today]; print(f"[{today}] 废纸汇总: {len(paper_items)} 项, 样本: {json.dumps(paper_items[:2], ensure_ascii=False)}"); print(f"[{today}] 塑料汇总: {len(plastic_items)} 项, 样本: {json.dumps(plastic_items[:2], ensure_ascii=False)}"); paper_item = None
     if paper_item:
         store["waste_paper"] = paper_item
         if paper_item.get("date") == today:
