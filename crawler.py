@@ -554,7 +554,7 @@ def main():
                 store["history"][today][it["name"]] = it["avg"]
 
     # 6. 新增：百川盈孚废旧黄板纸（元/吨）
-    paper_item = fetch_baiinfo_paper(today); _mp = merge_keep_last_real([paper_item] if paper_item else [], [store["waste_paper"]] if isinstance(store.get("waste_paper"), dict) else store.get("waste_paper", [])); paper_item = _mp[0] if _mp else None
+    paper_items = merge_keep_last_real(fetch_baiinfo_paper(today), store.get("waste_paper", [])); store["waste_paper"] = paper_items; plastic_items = merge_keep_last_real(fetch_plastics(today), store.get("plastics", [])); store["plastics"] = plastic_items; [store["history"][today].__setitem__(it["name"], it["avg"]) for it in paper_items + plastic_items if it.get("date") == today]; print(f"[{today}] 废纸汇总: {len(paper_items)} 项, 样本: {json.dumps(paper_items[:2], ensure_ascii=False)}"); print(f"[{today}] 塑料汇总: {len(plastic_items)} 项, 样本: {json.dumps(plastic_items[:2], ensure_ascii=False)}"); paper_item = None
     if paper_item:
         store["waste_paper"] = paper_item
         if paper_item.get("date") == today:
@@ -576,6 +576,94 @@ def _to_num(v, default=None):
     if v is None: return default
     m = re.search(r"[+-]?\d+(?:\.\d+)?", str(v).replace(",", ""))
     return float(m.group(0)) if m else default
+from urllib.parse import urljoin
+def _baiinfo_get_item(url, disp_name, spec, today_iso, lo_b=300, hi_b=25000):
+    try:
+        resp = requests.get(url, headers=HEADERS, timeout=15)
+        resp.encoding = resp.apparent_encoding or 'utf-8'
+        soup = BeautifulSoup(resp.text, 'html.parser')
+        text = soup.get_text(' ', strip=True)
+        m_price = re.search(r'平均参考价格?为\s*(\d+(?:\.\d+)?)\s*元/吨', text)
+        if not m_price:
+            m_price = re.search(r'参考价(?:格)?(?:为|是|：|:)?\s*(\d{3,5}(?:\.\d+)?)\s*元/吨', text)
+        if not m_price:
+            m_price = re.search(r'(\d{3,5}(?:\.\d+)?)\s*元/吨', text)
+        if not m_price:
+            print(f'百川盈孚 {disp_name} 未匹配到价格 (HTTP {resp.status_code}, len={len(text)}, url={url})')
+            return None, soup
+        price = round(float(m_price.group(1)), 2)
+        if not (lo_b <= price <= hi_b):
+            print(f'百川盈孚 {disp_name} 价格超范围 {price} (url={url})')
+            return None, soup
+        m_date = re.search(r'(\d{1,2})月(\d{1,2})日', text)
+        qdate = f'{today_iso[:4]}-{int(m_date.group(1)):02d}-{int(m_date.group(2)):02d}' if m_date else today_iso
+        item = {'cat': '废旧纸类' if ('纸' in disp_name or '书' in disp_name) else '废塑料', 'name': disp_name, 'spec': spec, 'low': price, 'high': price, 'avg': price, 'prev': price, 'chg': 0.0, 'unit': '元/吨', 'date': qdate, 'source': url, 'source_url': url}
+        print(f'百川盈孚抓取成功: {disp_name} {price} 元/吨 ({qdate})')
+        return item, soup
+    except Exception as e:
+        print(f'百川盈孚 {disp_name} 抓取失败 {url}: {e}')
+        return None, None
+def fetch_baiinfo_paper(today_iso):
+    items = []
+    book_url = None
+    for url, disp_name, spec in [('https://www.baiinfo.com/feizhi/feijiuhuangbanzhi', '黄板纸箱(A级)', '百川盈孚 · 全国废旧黄板纸平均参考价'), ('https://www.baiinfo.com/feizhi/feijiubaokanzhi', '旧报纸', '百川盈孚 · 全国废旧报刊纸参考价')]:
+        it, soup = _baiinfo_get_item(url, disp_name, spec, today_iso, 300, 10000)
+        if it:
+            items.append(it)
+        if soup and not book_url:
+            for a in soup.find_all('a', href=True):
+                t = a.get_text(strip=True)
+                if '废旧书页纸' in t or '书页纸' in t:
+                    book_url = urljoin(url, a['href'])
+                    print(f'发现废旧书页纸链接: {t} -> {book_url}')
+                    break
+    if book_url:
+        it, _ = _baiinfo_get_item(book_url, '书本/课本', '百川盈孚 · 废旧书页纸参考价', today_iso, 300, 10000)
+        if it:
+            items.append(it)
+    else:
+        print('未在百川盈孚废纸页面导航中找到废旧书页纸链接')
+    print(f'百川盈孚废纸抓取完成: {len(items)} 项')
+    return items
+def fetch_plastics(today_iso):
+    items = []
+    pet_it, _ = _baiinfo_get_item('https://www.baiinfo.com/huaxian/zaishengjuzhi', 'PET透明瓶', '百川盈孚 · 再生PET参考价', today_iso, 1000, 20000)
+    if pet_it:
+        pet_it['cat'] = '废塑料'
+        items.append(pet_it)
+    cp_url = 'https://quote.21cp.com/'
+    targets = [('HDPE中空', 'HDPE白桶/洗护瓶', '中塑在线原料参考价 · HDPE中空'), ('中低端国产ABS', 'ABS/硬塑胶', '中塑在线原料参考价 · 中低端国产ABS'), ('拉丝PP', 'PP塑料筐/周转箱', '中塑在线原料参考价 · 拉丝PP'), ('中低端国产GPPS', '泡沫包装', '中塑在线原料参考价 · 中低端国产GPPS')]
+    try:
+        resp = requests.get(cp_url, headers=HEADERS, timeout=15)
+        resp.encoding = resp.apparent_encoding or 'utf-8'
+        soup = BeautifulSoup(resp.text, 'html.parser')
+        print(f'中塑在线 HTTP {resp.status_code}, 长度 {len(resp.text)}')
+        seen = set()
+        rows = soup.find_all(['tr', 'li', 'div'])
+        for kw, disp_name, spec in targets:
+            if disp_name in seen:
+                continue
+            for r in rows:
+                t = re.sub(r'\s+', ' ', r.get_text(' ', strip=True))
+                if kw not in t or len(t) > 200:
+                    continue
+                nums = [float(x) for x in re.findall(r'(?<!\d)(\d{4,5}(?:\.\d+)?)(?!\d)', t.replace(',', '')) if 3000 <= float(x) <= 30000]
+                if not nums:
+                    continue
+                price = round(sum(nums[:2]) / len(nums[:2]), 2) if len(nums) >= 2 and abs(nums[1] - nums[0]) <= 3000 else round(nums[0], 2)
+                low = round(min(nums[:2]), 2) if len(nums) >= 2 and abs(nums[1] - nums[0]) <= 3000 else price
+                high = round(max(nums[:2]), 2) if len(nums) >= 2 and abs(nums[1] - nums[0]) <= 3000 else price
+                md = re.search(r'(20\d{2})[-/](\d{1,2})[-/](\d{1,2})', t)
+                md2 = re.search(r'(\d{1,2})[-/月](\d{1,2})日?', t)
+                qdate = f'{int(md.group(1)):04d}-{int(md.group(2)):02d}-{int(md.group(3)):02d}' if md else (f'{today_iso[:4]}-{int(md2.group(1)):02d}-{int(md2.group(2)):02d}' if md2 else today_iso)
+                items.append({'cat': '废塑料', 'name': disp_name, 'raw_name': kw, 'spec': spec, 'low': low, 'high': high, 'avg': price, 'prev': price, 'chg': 0.0, 'unit': '元/吨', 'date': qdate, 'source': cp_url, 'source_url': cp_url})
+                seen.add(disp_name)
+                print(f'中塑在线抓取成功: {kw} -> {disp_name} {price} 元/吨 ({qdate})')
+                break
+    except Exception as e:
+        print(f'中塑在线抓取失败 {cp_url}: {e}')
+    print(f'塑料参考价抓取完成: {len(items)} 项')
+    return items
 CCMN_SCRAP_MARKETS = [("mfsfl", "\u957f\u6c5f\u6709\u8272\u00b7\u4f5b\u5c71"), ("mshfl", "\u957f\u6c5f\u6709\u8272\u00b7\u4e0a\u6d77")]
 def merge_keep_last_real(new_items, old_items): m = {}; _ol = old_items if isinstance(old_items, list) else ([old_items] if old_items else []); _nl = new_items if isinstance(new_items, list) else ([new_items] if new_items else []); [m.update({(x.get("source",""), x.get("raw_name") or x.get("name","")): x}) for x in _ol + _nl if isinstance(x, dict) and (x.get("avg") or 0) > 0]; return list(m.values())
 def _fetch_ccmn_one(today_iso, mcode, src_name):
@@ -701,7 +789,7 @@ def fetch_sina_lme_futures(today_iso):
     return results
 
 
-def fetch_baiinfo_paper(today_iso):
+def _old_fetch_baiinfo_paper(today_iso):
     url = "https://www.baiinfo.com/feizhi/feijiuhuangbanzhi"
     try:
         resp = requests.get(url, headers=HEADERS, timeout=15)
