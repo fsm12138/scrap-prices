@@ -324,14 +324,14 @@ function genHistory(base, seed){
 let MARKET_ITEMS = [];
 let scrapQuotes = {};
 let ccmnScrapMap = {};
-let wastePaperQuote = null;
+let wastePaperQuote = null; let wastePaperMap = {}; let plasticsMap = {};
 const trackedScrap = new Set(["光亮紫铜线", "黄铜统货", "重废/钢筋头", "黄板纸箱(A级)"]);
 const CCMN_NAME_MAP = {
   "光亮紫铜线": "光亮紫铜线",
   "黄杂铜": "黄杂铜",
   "型材铝(6063旧料)": "割胶铝线/铝型材",
   "304不锈钢废料": "304回炉边料",
-  "重废钢": "重废/钢筋头", "锌合金(5#旧料)": "锌合金5#旧料", "粗锌(98.5%以上)": "杂锌/化油器粗料", "边角料": "中废/角铁钢管", "机件生铁": "马达铁", "刨丝(干净)": "铁刨花/带油铁屑", "统废": "彩钢瓦/轻薄料", "破碎熟铝": "易拉罐/薄杂铝", "机件生铝(含铁3%以下)": "铝屑/带油铝渣", "马达铜": "马达铜/火烧铜", "二号铜": "二号铜", "紫杂铜": "紫杂铜", "H62黄铜边料": "H62黄铜边料", "破碎黄铜": "破碎黄铜", "水箱紫铜管": "水箱紫铜管", "铜铝水箱": "铜铝水箱"
+  "重废钢": "重废/钢筋头", "锌合金(5#旧料)": "锌合金5#旧料", "粗锌(98.5%以上)": "杂锌/化油器粗料", "边角料": "中废/角铁钢管", "机件生铁": "马达铁", "刨丝(干净)": "铁刨花/带油铁屑", "统废": "彩钢瓦/轻薄料", "破碎熟铝": "易拉罐/薄杂铝", "机件生铝(含铁3%以下)": "铝屑/带油铝渣", "马达铜": "马达铜/火烧铜", "二号铜": "二号铜", "紫杂铜": "紫杂铜", "H62黄铜边料": "H62黄铜边料", "破碎黄铜": "黄铜统货", "水箱紫铜管": "空调拆机铜管", "1#铜管": "1#铜管", "破碎杂线铜米": "带皮电缆", "铜铝水箱": "铜铝水箱"
 };
 const HIST_CACHE = {};
 function getHistory(name, base){
@@ -517,7 +517,7 @@ function renderGrades(){
   scrapRows.forEach(g => {
     const q = scrapQuotes[g.name];
     const q91Valid = !!(q && q.date === today && Number.isFinite(q.avg));
-    const ext = ccmnScrapMap[g.name] || (g.name === "黄板纸箱(A级)" ? wastePaperQuote : null);
+    const ext = ccmnScrapMap[g.name] || wastePaperMap[g.name] || plasticsMap[g.name] || (g.name === "黄板纸箱(A级)" ? wastePaperQuote : null);
     const extValid = !!(ext && Number.isFinite(ext.avg) && ext.date);
 
     // 若同一品名已有当日 91再生 真实报价且日期不旧于 ccmn_scrap / waste_paper，则保留较新的当日真实报价
@@ -561,7 +561,7 @@ function renderGrades(){
       const tr = document.createElement("tr");
       const tagCls = g.hot ? "grade-tag hot" : "grade-tag";
       const isBaiinfo = ext.source && ext.source.includes("baiinfo.com");
-      const srcName = isBaiinfo ? "百川盈孚" : "长江有色";
+      const srcName = isBaiinfo ? "百川盈孚" : ((ext.source && ext.source.includes("21cp.com")) ? "中塑在线" : "长江有色");
       const srcUrl = (ext.source_url && ext.source_url.startsWith("https://")) ? ext.source_url : (ext.source && ext.source.startsWith("https://") ? ext.source : ""); const srcHtml = srcUrl
         ? `<a href="${srcUrl}" target="_blank" rel="noopener noreferrer" title="${ext.spec || srcName}" style="color:inherit">${srcName}</a>`
         : srcName;
@@ -719,7 +719,7 @@ async function refreshData() {
         const _set = (k) => { if (!k) return; const p = ccmnScrapMap[k]; if (!p || String(item.date||"") >= String(p.date||"")) ccmnScrapMap[k] = item; }; _set(item.name); _set(mappedName);
       });
     }
-    if (!ccmnScrapMap["易拉罐/薄杂铝"] && ccmnScrapMap["拆水箱铝"]) ccmnScrapMap["易拉罐/薄杂铝"] = ccmnScrapMap["拆水箱铝"]; if (!ccmnScrapMap["铝屑/带油铝渣"] && ccmnScrapMap["破碎生铝"]) ccmnScrapMap["铝屑/带油铝渣"] = ccmnScrapMap["破碎生铝"]; wastePaperQuote = (data.waste_paper && typeof data.waste_paper === "object") ? data.waste_paper : null;
+    if (!ccmnScrapMap["易拉罐/薄杂铝"] && ccmnScrapMap["拆水箱铝"]) ccmnScrapMap["易拉罐/薄杂铝"] = ccmnScrapMap["拆水箱铝"]; if (!ccmnScrapMap["铝屑/带油铝渣"] && ccmnScrapMap["破碎生铝"]) ccmnScrapMap["铝屑/带油铝渣"] = ccmnScrapMap["破碎生铝"]; if (!ccmnScrapMap["空调拆机铜管"] && ccmnScrapMap["1#铜管"]) ccmnScrapMap["空调拆机铜管"] = ccmnScrapMap["1#铜管"]; if (!ccmnScrapMap["黄铜统货"] && ccmnScrapMap["H62黄铜边料"]) ccmnScrapMap["黄铜统货"] = ccmnScrapMap["H62黄铜边料"]; wastePaperMap = {}; const wpArr = Array.isArray(data.waste_paper) ? data.waste_paper : (data.waste_paper && typeof data.waste_paper === "object" ? [data.waste_paper] : []); wpArr.forEach(it => { if (it && it.name) { wastePaperMap[it.name] = it; if (it.name === "黄板纸(A级)") wastePaperMap["黄板纸箱(A级)"] = it; } }); wastePaperQuote = wpArr[0] || null; plasticsMap = {}; (Array.isArray(data.plastics) ? data.plastics : []).forEach(it => { if (it && it.name) plasticsMap[it.name] = it; });
     if (data.prices) {
       ITEMS.forEach(item => {
         if (typeof data.prices[item.name] === "number") {
@@ -737,7 +737,7 @@ async function refreshData() {
     if (futures.length) extraParts.push(`期货 ${futures.length} 项`);
     if (spot.length) extraParts.push(`现货 ${spot.length} 项`);
     if (ccmnCount) extraParts.push(`废料 ${ccmnCount} 项`);
-    if (wastePaperQuote) extraParts.push(`废纸 1 项`);
+    if (Object.keys(wastePaperMap).length) extraParts.push(`废纸 ${new Set(Object.values(wastePaperMap).map(x=>x.name)).size} 项`); if (Object.keys(plasticsMap).length) extraParts.push(`塑料 ${Object.keys(plasticsMap).length} 项`);
     const extra = extraParts.length ? `（${extraParts.join(" · ")}）` : "";
     setRefreshTime(`抓取日期：${data.updated || DATE_TODAY}${extra}`);
   } catch (e) {
