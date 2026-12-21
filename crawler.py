@@ -1,4 +1,8 @@
 import datetime
+import shutil
+import subprocess
+import tempfile
+from decimal import Decimal, ROUND_HALF_UP
 import json
 import re
 import requests
@@ -11,13 +15,13 @@ HEADERS = {
     )
 }
 
-# 废品回收价抓取规则：(品名, 正则, 除数, 最小合理值, 最大合理值)
-SCRAP_RULES_ZGFEIPIN = [
-    ("光亮紫铜线", r"光亮铜[^\d]{0,12}(\d{2}(?:\.\d{1,2})?)", 1, 20.0, 80.0),
-    ("黄铜统货", r"黄铜[^\d]{0,12}(\d{2}(?:\.\d{1,2})?)", 1, 10.0, 50.0),
-    ("重废/钢筋头", r"重废[^\d]{0,12}(\d(?:\.\d{1,2})?)", 1, 0.5, 5.0),
-    ("黄板纸箱(A级)", r"黄板纸[^\d]{0,12}(\d(?:\.\d{1,2})?)", 1, 0.2, 2.5),
-]
+# 原站仅发布区域参考价。区间取中点，保留原文、单位和可核实的报价日期。
+SCRAP_TARGETS = {
+    "光亮紫铜线": (r"光亮紫?铜线?", 20, 80),
+    "黄铜统货": (r"黄杂铜|黄铜统货|统黄铜", 10, 50),
+    "重废/钢筋头": (r"重废|钢筋切头|钢筋头", 0.5, 5),
+    "黄板纸箱(A级)": (r"干净无杂质的瓦楞黄板纸|干净无湿[^。；]{0,20}黄板纸箱|A级黄板纸箱?", 0.2, 2.5),
+}
 
 # 生意社现期表（https://www.100ppi.com/sf/）目标金属现货品种
 PPI_SPOT_TARGETS = {
@@ -57,21 +61,71 @@ SINA_FUTURES_SYMBOLS = [
 ]
 
 
-def extract_by_rules(url, rules):
+def parse_scrap_article(html, url, today):
+    soup = BeautifulSoup(html, "html.parser")
+    body = soup.select_one(".News_s_l_33")
+    stamp = re.search(r"更新(?:日期|时间)[：:]\s*(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)", soup.get_text())
+    if not body or not stamp or stamp[1][:10] != today:
+        return {}
+    text = re.sub(r"[\s\u200b-\u200d,]", "", body.get_text())
+    # 部分旧文章会重新发布，不用更新时间覆盖正文的旧行情。
+    confirmed = False
+    for year, month, day in re.findall(r"(?:(20\d\d)年)?(\d{1,2})月(?:(\d{1,2})日)?", text):
+        confirmed |= bool(year and day)
+        if (year and year != today[:4]) or int(month) != int(today[5:7]) or (day and int(day) != int(today[8:])):
+            return {}
+    for date in re.findall(r"20\d\d[-/]\d{1,2}[-/]\d{1,2}", text):
+        if date.replace("/", "-") != today:
+            return {}
+        confirmed = True
     found = {}
-    try:
-        resp = requests.get(url, headers=HEADERS, timeout=15)
-        resp.encoding = resp.apparent_encoding
-        soup = BeautifulSoup(resp.text, "html.parser")
-        text = re.sub(r"\s+", " ", soup.get_text(" "))
-        for item_name, pattern, divisor, min_v, max_v in rules:
-            m = re.search(pattern, text)
-            if m:
-                val = round(float(m.group(1)) / divisor, 2)
-                if min_v <= val <= max_v:
-                    found[item_name] = val
-    except Exception as e:
-        print(f"废品抓取失败 {url}: {e}")
+    for name, (pattern, lower, upper) in SCRAP_TARGETS.items():
+        match = re.search(
+            rf"({pattern})[^。；！?？元]{{0,55}}?(?<![\d.])(\d+(?:\.\d+)?)"
+            r"(?:[-~～–至](\d+(?:\.\d+)?))?元(?:/|一|每)(斤|公斤|千克|吨)", text)
+        if not match:
+            continue
+        grade, low, high, unit = match.groups()
+        scale = {"斤": 1, "公斤": 2, "千克": 2, "吨": 2000}[unit]
+        lo, hi = Decimal(low) / scale, Decimal(high or low) / scale
+        if not Decimal(str(lower)) <= lo <= hi <= Decimal(str(upper)):
+            continue
+        found[name] = dict(low=float(lo), high=float(hi), unit="元/斤",
+                           avg=float(((lo + hi) / 2).quantize(Decimal("0.01"), ROUND_HALF_UP)),
+                           source=url, title=soup.title.get_text(strip=True) if soup.title else "",
+                           date=today if confirmed else None, quote=match[0], grade=grade)
+    return found
+
+
+def fetch_scrap(today):
+    base = "https://www.zgfeipin.cn"
+    found = {}
+    with requests.Session() as session:
+        session.headers.update(HEADERS)
+
+        def read(path):
+            try:
+                response = session.get(base + path, timeout=10)
+                response.raise_for_status()
+                return response.content.decode("gb18030", errors="replace")
+            except requests.RequestException as exc:
+                print(f"废品站 {path} 请求失败: {exc}")
+                return ""
+
+        paths = {}
+        for index in ["/expo/", "/"]:
+            soup = BeautifulSoup(read(index), "html.parser")
+            for a in soup.select("a[href]"):
+                m = re.fullmatch(r"/(?:expo|feipinhuishou)_(\d+)_1/", a["href"])
+                if m and re.search("废铜|废铁|废钢|钢筋|废纸箱|黄板纸", a.get_text()):
+                    paths[a["href"]] = int(m[1])
+        for path in sorted(paths, key=paths.get, reverse=True)[:12]:
+            for key, item in parse_scrap_article(read(path), base + path, today).items():
+                if key not in found or (item["date"] and not found[key]["date"]):
+                    found[key] = item
+    for key, item in found.items():
+        print(f"废品 {key} {item['avg']} 元/斤 {item['date'] or '日期待核实'} {item['source']} {item['quote']}")
+    print(f"中国废品回收网：候选 {len(paths)} 篇，提取 {len(found)} 项")
     return found
 
 
@@ -79,11 +133,10 @@ def parse_100ppi_spot_from_html(html, today_iso, prev_spot_map=None):
     prev_spot_map = prev_spot_map or {}
     soup = BeautifulSoup(html, "html.parser")
     full_text = re.sub(r"\s+", " ", soup.get_text(" "))
-    qdate = today_iso
     m_date = re.search(r"(20\d{2})年(\d{1,2})月(\d{1,2})日", full_text)
-    if m_date:
-        y, mo, d = int(m_date.group(1)), int(m_date.group(2)), int(m_date.group(3))
-        qdate = f"{y:04d}-{mo:02d}-{d:02d}"
+    if not m_date:
+        return []
+    qdate = datetime.date(*map(int, m_date.groups())).isoformat()
 
     results = []
     seen = set()
@@ -140,7 +193,18 @@ def fetch_100ppi_spot(today_iso, prev_spot_map=None):
         title = re.sub(r"\s+", " ", title_m.group(1)).strip() if title_m else ""
         print(f"生意社状态: HTTP {resp.status_code}, 长度 {len(resp.text)}, 标题: {title[:40]}")
         items = parse_100ppi_spot_from_html(resp.text, today_iso, prev_spot_map)
-        print(f"生意社现货抓取到 {len(items)} 项")
+        if not items:
+            chrome = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("msedge")
+            if not chrome:
+                print("生意社现期表需要浏览器加载，未找到 Chrome")
+                return []
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
+                result = subprocess.run(
+                    [chrome, "--headless", "--disable-gpu", "--no-first-run",
+                     "--user-data-dir=" + profile, "--virtual-time-budget=6000", "--dump-dom", url],
+                    capture_output=True, timeout=55, check=True)
+            items = parse_100ppi_spot_from_html(result.stdout.decode("utf-8", "replace"), today_iso, prev_spot_map)
+        print(f"生意社现货抓取到 {len(items)} 项，报价日期 {items[0]['date'] if items else '无'}")
         return items
     except Exception as e:
         print(f"生意社现货抓取失败 {url}: {e}")
@@ -364,7 +428,7 @@ def fetch_sina_futures(today_iso):
 
 
 def main():
-    today = datetime.date.today().isoformat()
+    today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).date().isoformat()
     try:
         with open("data.json", "r", encoding="utf-8") as f:
             store = json.load(f)
@@ -381,13 +445,10 @@ def main():
     }
 
     # 1. 废品回收参考价（元/斤）
-    latest_scrap = extract_by_rules("https://www.zgfeipin.cn/", SCRAP_RULES_ZGFEIPIN)
-    for item_name, _, _, min_v, max_v in SCRAP_RULES_ZGFEIPIN:
-        if item_name in store["prices"]:
-            old_val = store["prices"][item_name]
-            if not isinstance(old_val, (int, float)) or not (min_v <= old_val <= max_v):
-                del store["prices"][item_name]
-    store["prices"].update(latest_scrap)
+    quotes = fetch_scrap(today)
+    store["scrap_quotes"] = quotes
+    latest_scrap = {name: item["avg"] for name, item in quotes.items() if item["date"] == today}
+    store["prices"] = {name: latest_scrap.get(name) for name in SCRAP_TARGETS}
 
     # 2. 国内金属现货（主源：生意社现期表；补充/备用：长江有色）
     spot_items = fetch_100ppi_spot(today, prev_spot_map)
@@ -397,8 +458,7 @@ def main():
         for it in ccmn_items:
             if it["name"] not in seen_names:
                 spot_items.append(it)
-    if spot_items:
-        store["spot"] = spot_items
+    store["spot"] = spot_items
 
     # 3. 国内金属期货主力（上期所，元/吨）
     futures_items = fetch_sina_futures(today)
@@ -406,9 +466,10 @@ def main():
         store["futures"] = futures_items
 
     store["updated"] = today
-    hist_entry = dict(store["prices"])
+    hist_entry = dict(latest_scrap)
     for it in store["spot"] + store["futures"]:
-        hist_entry[it["name"]] = it["avg"]
+        if it.get("date") == today:
+            hist_entry[it["name"]] = it["avg"]
     store["history"][today] = hist_entry
     keep_dates = sorted(store["history"].keys())[-30:]
     store["history"] = {d: store["history"][d] for d in keep_dates}

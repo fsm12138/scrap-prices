@@ -316,6 +316,8 @@ function genHistory(base, seed){
   return arr;
 }
 let MARKET_ITEMS = [];
+let scrapQuotes = {};
+const trackedScrap = new Set(["光亮紫铜线", "黄铜统货", "重废/钢筋头", "黄板纸箱(A级)"]);
 const HIST_CACHE = {};
 function getHistory(name, base){
   const key = name + "|" + Math.round(base * 100);
@@ -450,12 +452,35 @@ function renderGrades(){
       <td class="num ${chgClass(chg)}">${chgText(chg)}</td>
       <td style="color:var(--text-dim)">${m.unit || "元/吨"}</td>
       <td style="color:var(--text-dim)">${rowDate}</td>
-      <td style="color:var(--text-dim);font-size:11px">实时行情</td>
+      <td style="color:var(--text-dim);font-size:11px">来源报价</td>
     `;
     tbody.appendChild(tr);
   });
 
   scrapRows.forEach(g => {
+    if (trackedScrap.has(g.name)) {
+      const q = scrapQuotes[g.name];
+      const today = new Date().toLocaleDateString("sv-SE", {timeZone:"Asia/Shanghai"});
+      const valid = q?.date === today && Number.isFinite(q.avg);
+      const row = tbody.insertRow();
+      for (const value of [g.cat, g.name, valid ? q.grade : g.spec,
+          valid ? fmtNum(q.low) + "-" + fmtNum(q.high) : "—",
+          valid ? fmtNum(q.avg) : "—", "—", "—", "元/斤", valid ? q.date : "暂无当日报价"]) {
+        row.insertCell().textContent = value;
+      }
+      const cell = row.insertCell();
+      if (q?.source?.startsWith("https://www.zgfeipin.cn/")) {
+        const link = document.createElement("a");
+        link.href = q.source;
+        link.textContent = valid ? "原文" : "日期待核实";
+        link.title = q.title;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.style.color = "inherit";
+        cell.appendChild(link);
+      }
+      return;
+    }
     const avgBase = g.base * factor;
     const spread = g.spread * factor;
     const { todayAvg, prevAvg, chg } = calcPrevAndChg(g.name, avgBase);
@@ -472,7 +497,7 @@ function renderGrades(){
       <td class="num" style="color:var(--text-dim)">${fmtNum(prevAvg)}</td>
       <td class="num ${chgClass(chg)}">${chgText(chg)}</td>
       <td style="color:var(--text-dim)">${g.unit}</td>
-      <td style="color:var(--text-dim)">${DATE_TODAY}</td>
+      <td style="color:var(--text-dim)">模拟参考</td>
       <td><button class="hist-btn" title="查看历史走势" onclick="openHist('${g.name}')">${histIconSvg()}</button></td>
     `;
     tbody.appendChild(tr);
@@ -557,6 +582,7 @@ async function refreshData() {
     const res = await fetch("./data.json?t=" + Date.now());
     if (!res.ok) throw new Error("HTTP " + res.status);
     const data = await res.json();
+    scrapQuotes = data.scrap_quotes || {};
     if (data.prices) {
       ITEMS.forEach(item => {
         if (typeof data.prices[item.name] === "number") {
@@ -570,7 +596,7 @@ async function refreshData() {
     Object.keys(HIST_CACHE).forEach(k => delete HIST_CACHE[k]);
     renderAll();
     const extra = (futures.length || spot.length) ? `（期货 ${futures.length} 项 · 现货 ${spot.length} 项）` : "";
-    setRefreshTime(`在线实时数据 · 最近更新：${data.updated || DATE_TODAY}${extra}`);
+    setRefreshTime(`抓取日期：${data.updated || DATE_TODAY}${extra}`);
   } catch (e) {
     document.getElementById("notice").style.display = "block";
     setRefreshTime(`暂无最新在线数据，当前显示基准数据（${DATE_TODAY}）`);
