@@ -17,6 +17,8 @@ HEADERS = {
 
 # 原站仅发布区域参考价。区间取中点，保留原文、单位和可核实的报价日期。
 SCRAP_TARGETS = {
+    "型材铝": (r"废型材铝", 2, 18),
+    "304 不锈钢": (r"304不锈钢废料", 1, 14),
     "光亮紫铜线": (r"光亮紫?铜线?", 20, 80),
     "黄铜统货": (r"黄杂铜|黄铜统货|统黄铜", 10, 50),
     "重废/钢筋头": (r"重废|钢筋切头|钢筋头", 0.5, 5),
@@ -97,6 +99,46 @@ def parse_scrap_article(html, url, today):
     return found
 
 
+ZZ91_URL = "https://jiage.zz91.com/"
+ZZ91_NAMES = {
+    "光亮铜": "光亮紫铜线", "光亮紫铜线": "光亮紫铜线", "黄杂铜": "黄铜统货",
+    "黄铜统货": "黄铜统货", "重废": "重废/钢筋头", "A级黄板纸": "黄板纸箱(A级)",
+    "型材铝": "型材铝", "304不锈钢废料": "304 不锈钢",
+}
+
+
+def parse_zz91(html, today):
+    """91 再生首页按元/吨列价。同日同品种取样本均价，不混入不同等级。"""
+    groups = {}
+    seen = set()
+    for a in BeautifulSoup(html, "html.parser").select("li .li1 a.label[href]"):
+        name = a.get_text(strip=True)
+        key = ZZ91_NAMES.get(name)
+        row = a.find_parent("li")
+        date = row.select_one(".li2 .time")
+        price = row.select_one(".li1 p")
+        if not key or not date or not price or date.get_text(strip=True) != today:
+            continue
+        m = re.fullmatch(r"价格[：:]\s*(\d+(?:\.\d+)?)", price.get_text(strip=True).replace(",", ""))
+        if not m or a["href"] in seen:
+            continue
+        value = Decimal(m[1])
+        _, lower, upper = SCRAP_TARGETS[key]
+        if Decimal(str(lower)) <= value / 2000 <= Decimal(str(upper)):
+            seen.add(a["href"])
+            groups.setdefault(key, []).append((name, value))
+    result = {}
+    for key, rows in groups.items():
+        values = [v for _, v in rows]
+        avg = sum(values) / len(values)
+        result[key] = dict(source=ZZ91_URL, title="91再生 · 行情报价中心", date=today,
+                           grade=rows[0][0], unit="元/斤", low=float(min(values)/2000),
+                           high=float(max(values)/2000), avg=float(avg/2000),
+                           samples_per_ton=[float(v) for v in values],
+                           quote=f"{len(rows)} 条，均价 {avg:.2f} 元/吨")
+    return result
+
+
 def fetch_scrap(today):
     base = "https://www.zgfeipin.cn"
     found = {}
@@ -123,9 +165,18 @@ def fetch_scrap(today):
             for key, item in parse_scrap_article(read(path), base + path, today).items():
                 if key not in found or (item["date"] and not found[key]["date"]):
                     found[key] = item
+    print(f"中国废品回收网：候选 {len(paths)} 篇，提取 {len(found)} 项")
+    try:
+        response = requests.get(ZZ91_URL, headers=HEADERS, timeout=20)
+        response.raise_for_status()
+        response.encoding = response.apparent_encoding or "utf-8"
+        dated = parse_zz91(response.text, today)
+        print(f"91再生：{today} 报价 {len(dated)} 项")
+        found.update(dated)
+    except requests.RequestException as exc:
+        print(f"91再生请求失败: {exc}")
     for key, item in found.items():
         print(f"废品 {key} {item['avg']} 元/斤 {item['date'] or '日期待核实'} {item['source']} {item['quote']}")
-    print(f"中国废品回收网：候选 {len(paths)} 篇，提取 {len(found)} 项")
     return found
 
 
@@ -462,8 +513,7 @@ def main():
 
     # 3. 国内金属期货主力（上期所，元/吨）
     futures_items = fetch_sina_futures(today)
-    if futures_items:
-        store["futures"] = futures_items
+    store["futures"] = futures_items
 
     store["updated"] = today
     hist_entry = dict(latest_scrap)

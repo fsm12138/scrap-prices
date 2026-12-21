@@ -469,10 +469,10 @@ function renderGrades(){
         row.insertCell().textContent = value;
       }
       const cell = row.insertCell();
-      if (q?.source?.startsWith("https://www.zgfeipin.cn/")) {
+      if (q?.source?.startsWith("https://www.zgfeipin.cn/") || q?.source === "https://jiage.zz91.com/") {
         const link = document.createElement("a");
         link.href = q.source;
-        link.textContent = valid ? "原文" : "日期待核实";
+        link.textContent = valid ? (q.source.includes("zz91.com") ? "91再生" : "中国废品回收网") : "日期待核实";
         link.title = q.title;
         link.target = "_blank";
         link.rel = "noopener noreferrer";
