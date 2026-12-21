@@ -2,8 +2,12 @@ name: Daily Scrap Price Update
 
 on:
   schedule:
-    # 每天北京时间 10:00 自动运行 (UTC 02:00)
-    - cron: '0 2 * * *'
+    # 每个工作日北京时间 09:05 开盘 (UTC 01:05)
+    - cron: '5 1 * * 1-5'
+    # 每个工作日北京时间 11:30 午盘 (UTC 03:30)
+    - cron: '30 3 * * 1-5'
+    # 每个工作日北京时间 15:05 收盘 (UTC 07:05)
+    - cron: '5 7 * * 1-5'
   workflow_dispatch: # 支持在 GitHub 页面手动点一次立即更新
 
 permissions:
@@ -22,6 +26,6 @@ jobs:
       - run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add data.json
+          git add data.json futures_history.json
           git diff --staged --quiet || git commit -m "chore: update prices $(date +'%Y-%m-%d')"
           git push
