@@ -248,7 +248,7 @@ def fetch_ccmn_spot(today_iso):
         for row in price_list:
             if not isinstance(row, dict):
                 continue
-            pname = str(row.get("productName") or row.get("prodName") or row.get("name") or row.get("varietyName") or row.get("title") or "").strip()
+            pname = str(row.get("productSortName") or row.get("prodName") or row.get("name") or row.get("varietyName") or row.get("title") or "").strip()
             norm = re.sub(r"\s+", "", pname)
             for kw, disp_name, spec in CCMN_SPOT_TARGETS:
                 if kw in seen or kw not in norm:
@@ -267,7 +267,7 @@ def fetch_ccmn_spot(today_iso):
                     continue
                 low = avg if low is None else low
                 high = avg if high is None else high
-                chg = _num(row.get("riseAndFall") or row.get("change") or row.get("chg") or row.get("upDown"), 0.0)
+                chg = _num(row.get("highsLowsAmount") or row.get("change") or row.get("chg") or row.get("upDown"), 0.0)
                 prev = round(avg - chg, 2)
                 qraw = str(row.get("publishDate") or row.get("priceDate") or row.get("date") or row.get("createTime") or today_iso)
                 md = re.search(r"(20\d{2})[-/](\d{1,2})[-/](\d{1,2})", qraw)
