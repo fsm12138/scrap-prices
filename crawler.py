@@ -593,8 +593,8 @@ def main():
     # 2. 国内金属现货（每天更新2次：开盘 & 收盘；午盘保留现货不覆盖）
     slot, should_update_spot = get_run_slot(today)
     spot_hist_data = load_spot_history(today)
-copper_hist = spot_hist_data.get("items", {}).get("铜现货", [])
-need_backfill = not isinstance(copper_hist, list) or len(copper_hist) < 100
+    copper_hist = spot_hist_data.get("items", {}).get("铜现货", [])
+    need_backfill = not isinstance(copper_hist, list) or len(copper_hist) < 100
     if should_update_spot or need_backfill:
         spot_items = fetch_100ppi_spot(today, prev_spot_map)
         ccmn_items = fetch_ccmn_spot(today)
