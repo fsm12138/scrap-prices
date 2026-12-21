@@ -167,12 +167,18 @@ def fetch_scrap(today):
                     found[key] = item
     print(f"中国废品回收网：候选 {len(paths)} 篇，提取 {len(found)} 项")
     try:
-        response = requests.get(ZZ91_URL, headers=HEADERS, timeout=20)
-        response.raise_for_status()
-        response.encoding = response.apparent_encoding or "utf-8"
-        dated = parse_zz91(response.text, today)
-        print(f"91再生：{today} 报价 {len(dated)} 项")
-        found.update(dated)
+        for attempt in range(2):
+            try:
+                response = requests.get(ZZ91_URL, headers=HEADERS, timeout=(6, 12))
+                response.raise_for_status()
+                response.encoding = response.apparent_encoding or "utf-8"
+                dated = parse_zz91(response.text, today)
+                print(f"91再生：{today} 报价 {len(dated)} 项")
+                found.update(dated)
+                break
+            except requests.Timeout:
+                if attempt:
+                    raise
     except requests.RequestException as exc:
         print(f"91再生请求失败: {exc}")
     for key, item in found.items():
@@ -363,7 +369,7 @@ def parse_ccmn_price_list(price_list, today_iso):
             prev = round(avg - chg, 2)
             qraw = str(row.get("publishDate") or row.get("priceDate") or row.get("date") or row.get("createTime") or today_iso)
             md = re.search(r"(20\d{2})[-/](\d{1,2})[-/](\d{1,2})", qraw)
-            qdate = f"{int(md.group(1)):04d}-{int(md.group(2)):02d}-{int(md.group(3)):02d}" if md else today_iso
+            qdate = f"{int(md.group(1)):04d}-{int(md.group(2)):02d}-{int(md.group(3)):02d}" if md else None
             results.append({"cat": "有色现货", "name": disp_name, "spec": f"长江有色现货 · {spec}", "low": round(low, 2), "high": round(high, 2), "avg": round(avg, 2), "prev": prev, "chg": round(chg, 2), "unit": "元/吨", "date": qdate})
             seen.add(kw)
             break
@@ -448,7 +454,7 @@ def fetch_sina_futures(today_iso):
                 low_p = float(parts[4]) if parts[4] else 0.0
                 last_p = float(parts[8]) if parts[8] else 0.0
                 prev_settle = float(parts[10]) if parts[10] else 0.0
-                qdate = parts[17].strip() if len(parts) > 17 and parts[17].strip() else today_iso
+                qdate = parts[17].strip() or None
             except ValueError:
                 continue
             if last_p <= 0:
@@ -497,6 +503,14 @@ def main():
 
     # 1. 废品回收参考价（元/斤）
     quotes = fetch_scrap(today)
+    # 同一报价日内允许复用已核实的数据。次日绝不顺延。
+    for name, previous in store.get("scrap_quotes", {}).items():
+        if (name in SCRAP_TARGETS and previous.get("date") == today
+                and quotes.get(name, {}).get("date") != today
+                and store["prices"].get(name) == previous.get("avg")
+                and previous.get("unit") == "元/斤"):
+            quotes[name] = previous
+            print(f"保留同日报价 {name} {today} {previous.get('source')}")
     store["scrap_quotes"] = quotes
     latest_scrap = {name: item["avg"] for name, item in quotes.items() if item["date"] == today}
     store["prices"] = {name: latest_scrap.get(name) for name in SCRAP_TARGETS}
