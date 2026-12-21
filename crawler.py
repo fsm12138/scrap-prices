@@ -631,37 +631,38 @@ def fetch_plastics(today_iso):
     if pet_it:
         pet_it['cat'] = '废塑料'
         items.append(pet_it)
-    cp_url = 'https://quote.21cp.com/'
-    targets = [('HDPE中空', 'HDPE白桶/洗护瓶', '中塑在线原料参考价 · HDPE中空'), ('中低端国产ABS', 'ABS/硬塑胶', '中塑在线原料参考价 · 中低端国产ABS'), ('拉丝PP', 'PP塑料筐/周转箱', '中塑在线原料参考价 · 拉丝PP'), ('中低端国产GPPS', '泡沫包装', '中塑在线原料参考价 · 中低端国产GPPS')]
+    bai_url = 'https://www.baiinfo.com/zaishengsuliao/ppzsl'
+    targets = [
+        (r'PE再生料市场均价\s*(\d+(?:\.\d+)?)\s*元/吨', 'HDPE白桶/洗护瓶', '百川盈孚·PE再生料参考价', 'PE再生料市场均价'),
+        (r'再生ABS市场均价\s*(\d+(?:\.\d+)?)\s*元/吨', 'ABS/硬塑胶', '百川盈孚·再生ABS参考价', '再生ABS市场均价'),
+        (r'PP再生市场均价\s*(\d+(?:\.\d+)?)\s*元/吨', 'PP塑料筐/周转箱', '百川盈孚·PP再生料参考价', 'PP再生市场均价'),
+        (r'再生PS市场均价\s*(\d+(?:\.\d+)?)\s*元/吨', '泡沫包装', '百川盈孚·再生PS参考价', '再生PS市场均价'),
+    ]
     try:
-        resp = requests.get(cp_url, headers=HEADERS, timeout=15)
+        resp = requests.get(bai_url, headers=HEADERS, timeout=15)
         resp.encoding = resp.apparent_encoding or 'utf-8'
         soup = BeautifulSoup(resp.text, 'html.parser')
-        print(f'中塑在线 HTTP {resp.status_code}, 长度 {len(resp.text)}')
-        seen = set()
-        rows = soup.find_all(['tr', 'li', 'div'])
-        for kw, disp_name, spec in targets:
-            if disp_name in seen:
+        text = soup.get_text(' ', strip=True)
+        print(f'百川盈孚再生料 HTTP {resp.status_code}, 长度 {len(text)}')
+        m_date = re.search(r'(20\d{2})年(\d{1,2})月(\d{1,2})日', text)
+        if m_date:
+            qdate = f'{int(m_date.group(1)):04d}-{int(m_date.group(2)):02d}-{int(m_date.group(3)):02d}'
+        else:
+            m_date2 = re.search(r'(\d{1,2})月(\d{1,2})日', text)
+            qdate = f'{today_iso[:4]}-{int(m_date2.group(1)):02d}-{int(m_date2.group(2)):02d}' if m_date2 else today_iso
+        for pat, disp_name, spec, raw_name in targets:
+            m = re.search(pat, text)
+            if not m:
+                print(f'百川盈孚再生料未匹配: {disp_name} ({raw_name})')
                 continue
-            for r in rows:
-                t = re.sub(r'\s+', ' ', r.get_text(' ', strip=True))
-                if kw not in t or len(t) > 200:
-                    continue
-                nums = [float(x) for x in re.findall(r'(?<!\d)(\d{4,5}(?:\.\d+)?)(?!\d)', t.replace(',', '')) if 3000 <= float(x) <= 30000]
-                if not nums:
-                    continue
-                price = round(sum(nums[:2]) / len(nums[:2]), 2) if len(nums) >= 2 and abs(nums[1] - nums[0]) <= 3000 else round(nums[0], 2)
-                low = round(min(nums[:2]), 2) if len(nums) >= 2 and abs(nums[1] - nums[0]) <= 3000 else price
-                high = round(max(nums[:2]), 2) if len(nums) >= 2 and abs(nums[1] - nums[0]) <= 3000 else price
-                md = re.search(r'(20\d{2})[-/](\d{1,2})[-/](\d{1,2})', t)
-                md2 = re.search(r'(\d{1,2})[-/月](\d{1,2})日?', t)
-                qdate = f'{int(md.group(1)):04d}-{int(md.group(2)):02d}-{int(md.group(3)):02d}' if md else (f'{today_iso[:4]}-{int(md2.group(1)):02d}-{int(md2.group(2)):02d}' if md2 else today_iso)
-                items.append({'cat': '废塑料', 'name': disp_name, 'raw_name': kw, 'spec': spec, 'low': low, 'high': high, 'avg': price, 'prev': price, 'chg': 0.0, 'unit': '元/吨', 'date': qdate, 'source': cp_url, 'source_url': cp_url})
-                seen.add(disp_name)
-                print(f'中塑在线抓取成功: {kw} -> {disp_name} {price} 元/吨 ({qdate})')
-                break
+            price = round(float(m.group(1)), 2)
+            if not (1000 <= price <= 30000):
+                print(f'百川盈孚再生料价格超范围: {disp_name} {price}')
+                continue
+            items.append({'cat': '废塑料', 'name': disp_name, 'raw_name': raw_name, 'spec': spec, 'low': price, 'high': price, 'avg': price, 'prev': price, 'chg': 0.0, 'unit': '元/吨', 'date': qdate, 'source': '百川盈孚', 'source_url': bai_url})
+            print(f'百川盈孚再生料抓取成功: {disp_name} {price} 元/吨 ({qdate})')
     except Exception as e:
-        print(f'中塑在线抓取失败 {cp_url}: {e}')
+        print(f'百川盈孚再生料抓取失败 {bai_url}: {e}')
     print(f'塑料参考价抓取完成: {len(items)} 项')
     return items
 CCMN_SCRAP_MARKETS = [("mfsfl", "\u957f\u6c5f\u6709\u8272\u00b7\u4f5b\u5c71"), ("mshfl", "\u957f\u6c5f\u6709\u8272\u00b7\u4e0a\u6d77")]
