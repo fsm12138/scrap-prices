@@ -537,7 +537,31 @@ def main():
     store["history"][today] = hist_entry
     keep_dates = sorted(store["history"].keys())[-30:]
     store["history"] = {d: store["history"][d] for d in keep_dates}
+    # 4. 新增：佛山金属废料（长江有色，元/吨）
+    ccmn_scrap = fetch_ccmn_scrap(today)
+    store["ccmn_scrap"] = ccmn_scrap
+    for it in ccmn_scrap:
+        if it.get("date") == today:
+            store["history"][today][it["name"]] = it["avg"]
 
+    # 5. 新增：国际 LME 期货（新浪财经，美元/吨），追加至 futures 并单独保留 lme
+    lme_items = fetch_sina_lme_futures(today)
+    store["lme"] = lme_items
+    if lme_items:
+        store["futures"] = store["futures"] + lme_items
+        for it in lme_items:
+            if it.get("date") == today:
+                store["history"][today][it["name"]] = it["avg"]
+
+    # 6. 新增：百川盈孚废旧黄板纸（元/吨）
+    paper_item = fetch_baiinfo_paper(today)
+    if paper_item:
+        store["waste_paper"] = paper_item
+        if paper_item.get("date") == today:
+            store["history"][today][paper_item["name"]] = paper_item["avg"]
+    print(f"[{today}] 新增源汇总：佛山废料 {len(ccmn_scrap)} 项，LME国际期货 {len(lme_items)} 项，废旧黄板纸 {'1' if paper_item else '0'} 项")
+
+    
     with open("data.json", "w", encoding="utf-8") as f:
         json.dump(store, f, ensure_ascii=False, indent=2)
 
@@ -545,6 +569,168 @@ def main():
         f"[{today}] 完成：废品更新 {len(latest_scrap)} 项，"
         f"现货 {len(store['spot'])} 项，期货 {len(store['futures'])} 项"
     )
+
+CCMN_SCRAP_TARGETS = [("1#光亮铜线", "光亮紫铜线", "1#光亮铜线"), ("黄杂铜", "黄杂铜", "黄杂铜"), ("国产洁净6063旧料", "型材铝(6063旧料)", "国产洁净6063旧料"), ("304回炉边料", "304不锈钢废料", "304回炉边料"), ("重废(佛山)", "重废钢", "重废(佛山)"), ("重废(上海)", "重废钢", "重废(上海)")]
+SINA_LME_SYMBOLS = [("hf_CAD", "伦铜", "LME国际"), ("hf_AHD", "伦铝", "LME国际"), ("hf_ZSD", "伦锌", "LME国际"), ("hf_PBD", "伦铅", "LME国际"), ("hf_NID", "伦镍", "LME国际"), ("hf_SND", "伦锡", "LME国际")]
+
+def _to_num(v, default=None):
+    if v is None: return default
+    m = re.search(r"[+-]?\d+(?:\.\d+)?", str(v).replace(",", ""))
+    return float(m.group(0)) if m else default
+
+def fetch_ccmn_scrap(today_iso):
+    base = "https://m.ccmn.cn/mhangqing/"
+    url = base + "mfsfl/"
+    with requests.Session() as session:
+        session.headers.update(HEADERS)
+        try:
+            page = session.get(url, timeout=15)
+            page.raise_for_status()
+            field = BeautifulSoup(page.content, "html.parser").select_one("input#marketVmid")
+            vmid = (field.get("value") or "").strip() if field else ""
+            if not vmid:
+                print("佛山废料页面缺少 marketVmid")
+                return []
+        except requests.RequestException as exc:
+            print(f"佛山废料页面请求失败: {exc}")
+            return []
+        session.headers.update({"Referer": url, "X-Requested-With": "XMLHttpRequest", "Accept": "application/json, text/javascript, */*; q=0.01"})
+        for endpoint, method, options in [("getCorpStmarketPriceList", "GET", {"params": {"marketVmid": vmid}}), ("getPriceListAndDateTime", "POST", {"data": {"marketVmid": vmid, "publishDate": today_iso}})]:
+            try:
+                response = session.request(method, base + endpoint, timeout=15, **options)
+                response.raise_for_status()
+                payload = response.json()
+            except (requests.RequestException, ValueError) as exc:
+                print(f"佛山废料 {endpoint} 请求或解析失败: {exc}")
+                continue
+            if not isinstance(payload, dict) or payload.get("success") is False:
+                continue
+            body = payload.get("body")
+            rows = body.get("priceList") if isinstance(body, dict) else None
+            if not isinstance(rows, list) or not rows:
+                continue
+            print(f"佛山废料 {endpoint} priceList 共 {len(rows)} 条")
+            print("佛山废料样本 JSON (前2条):", json.dumps(rows[:2], ensure_ascii=False))
+            results, seen_disp = [], set()
+            for row in rows:
+                if not isinstance(row, dict): continue
+                pname = str(row.get("productSortName") or row.get("productName") or row.get("name") or "").strip()
+                norm = re.sub(r"\s+", "", pname)
+                for kw, disp_name, spec in CCMN_SCRAP_TARGETS:
+                    if disp_name in seen_disp or kw != norm: continue
+                    low = _to_num(row.get("lowPrice") or row.get("minPrice") or row.get("low"))
+                    high = _to_num(row.get("highPrice") or row.get("maxPrice") or row.get("high"))
+                    avg = _to_num(row.get("avgPrice") or row.get("averagePrice") or row.get("avg") or row.get("price"))
+                    if (low is None or high is None) and row.get("priceRange"):
+                        mr = re.search(r"(\d+(?:\.\d+)?)\s*[-~～]\s*(\d+(?:\.\d+)?)", str(row.get("priceRange")).replace(",", ""))
+                        if mr: low, high = float(mr.group(1)), float(mr.group(2))
+                    if avg is None and low is not None and high is not None: avg = round((low + high) / 2, 2)
+                    if avg is None or avg <= 0: continue
+                    low = avg if low is None else low
+                    high = avg if high is None else high
+                    chg = _to_num(row.get("highsLowsAmount"))
+                    if chg is None: chg = _to_num(row.get("riseAndFall") or row.get("change") or row.get("chg") or row.get("upDown"), 0.0)
+                    qraw = str(row.get("publishDate") or row.get("priceDate") or row.get("date") or today_iso)
+                    md = re.search(r"(20\d{2})[-/](\d{1,2})[-/](\d{1,2})", qraw)
+                    qdate = f"{int(md.group(1)):04d}-{int(md.group(2)):02d}-{int(md.group(3)):02d}" if md else today_iso
+                    results.append({"cat": "废旧金属", "name": disp_name, "spec": f"长江有色 · {spec}", "low": round(low, 2), "high": round(high, 2), "avg": round(avg, 2), "prev": round(avg - chg, 2), "chg": round(chg, 2), "unit": "元/吨", "date": qdate, "source": url})
+                    seen_disp.add(disp_name)
+                    break
+            print(f"佛山废料抓取到 {len(results)} 项")
+            if results: return results
+    return []
+
+def fetch_sina_lme_futures(today_iso):
+    codes = ",".join(sym for sym, _, _ in SINA_LME_SYMBOLS)
+    url = f"https://hq.sinajs.cn/list={codes}"
+    headers = dict(HEADERS)
+    headers["Referer"] = "https://finance.sina.com.cn"
+    symbol_map = {sym: (name, market) for sym, name, market in SINA_LME_SYMBOLS}
+    results = []
+    try:
+        resp = requests.get(url, headers=headers, timeout=15)
+        resp.encoding = "gbk"
+        lines = [ln.strip() for ln in resp.text.splitlines() if ln.strip()]
+        for raw_ln in lines[:2]:
+            print(f"LME raw: {raw_ln}")
+        for line in lines:
+            m = re.match(r'var\s+hq_str_(\w+)="([^"]*)";', line)
+            if not m:
+                continue
+            sym, payload = m.group(1), m.group(2)
+            if sym not in symbol_map or not payload:
+                continue
+            parts = payload.split(",")
+            if len(parts) < 13:
+                continue
+            name, market = symbol_map[sym]
+            try:
+                last_p = float(parts[0]) if parts[0] else 0.0
+                high_p = float(parts[4]) if parts[4] else 0.0
+                low_p = float(parts[5]) if parts[5] else 0.0
+                prev_settle = float(parts[7]) if parts[7] else 0.0
+                open_p = float(parts[8]) if parts[8] else 0.0
+                qdate = parts[12].strip() or today_iso
+            except ValueError:
+                continue
+            if last_p <= 0:
+                continue
+            if prev_settle <= 0:
+                prev_settle = open_p if open_p > 0 else last_p
+            if low_p <= 0:
+                low_p = last_p
+            if high_p <= 0:
+                high_p = last_p
+            chg = round(last_p - prev_settle, 2)
+            results.append({
+                "cat": "LME国际",
+                "name": name,
+                "spec": f"{market}（新浪财经）",
+                "low": round(low_p, 2),
+                "high": round(high_p, 2),
+                "avg": round(last_p, 2),
+                "prev": round(prev_settle, 2),
+                "chg": chg,
+                "unit": "美元/吨",
+                "date": qdate,
+            })
+        print(f"LME国际期货抓取到 {len(results)} 项")
+    except Exception as e:
+        print(f"LME国际期货抓取失败 {url}: {e}")
+    return results
+
+
+def fetch_baiinfo_paper(today_iso):
+    url = "https://www.baiinfo.com/feizhi/feijiuhuangbanzhi"
+    try:
+        resp = requests.get(url, headers=HEADERS, timeout=15)
+        resp.encoding = resp.apparent_encoding or "utf-8"
+        text = BeautifulSoup(resp.text, "html.parser").get_text(" ", strip=True)
+        m_price = re.search(r"全国废旧黄板纸平均参考价格为(\d+(?:\.\d+)?)元/吨", text)
+        if not m_price:
+            print(f"百川盈孚废纸未匹配到价格 (HTTP {resp.status_code}, 文本长度 {len(text)})")
+            return None
+        price = round(float(m_price.group(1)), 2)
+        m_date = re.search(r"(\d{1,2})月(\d{1,2})日", text)
+        qdate = f"{today_iso[:4]}-{int(m_date.group(1)):02d}-{int(m_date.group(2)):02d}" if m_date else today_iso
+        item = {
+            "cat": "废旧纸类",
+            "name": "黄板纸(A级)",
+            "spec": "百川盈孚 · 全国废旧黄板纸平均参考价",
+            "low": price,
+            "high": price,
+            "avg": price,
+            "prev": price,
+            "chg": 0.0,
+            "unit": "元/吨",
+            "date": qdate,
+            "source": url,
+        }
+        print(f"百川盈孚废纸抓取成功: 黄板纸(A级) {price} 元/吨 ({qdate})")
+        return item
+    except Exception as e:
+        print(f"百川盈孚废纸抓取失败 {url}: {e}")
+        return None
 
 
 if __name__ == "__main__":
