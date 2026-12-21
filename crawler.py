@@ -1,4 +1,6 @@
 import datetime
+import os
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import shutil
 import subprocess
 import tempfile
@@ -588,15 +590,40 @@ def main():
     latest_scrap = {name: item["avg"] for name, item in quotes.items() if item["date"] == today}
     store["prices"] = {name: latest_scrap.get(name) for name in SCRAP_TARGETS}
 
-    # 2. 国内金属现货（主源：生意社现期表；补充/备用：长江有色）
-    spot_items = fetch_100ppi_spot(today, prev_spot_map)
-    ccmn_items = fetch_ccmn_spot(today)
-    if ccmn_items:
-        seen_names = {it["name"] for it in spot_items}
-        for it in ccmn_items:
-            if it["name"] not in seen_names:
-                spot_items.append(it)
-    store["spot"] = spot_items
+    # 2. 国内金属现货（每天更新2次：开盘 & 收盘；午盘保留现货不覆盖）
+    slot, should_update_spot = get_run_slot(today)
+    spot_hist_data = load_spot_history(today)
+    need_backfill = len(spot_hist_data.get("items", {})) == 0 or any(
+        len(v) < 20 for k, v in spot_hist_data.get("items", {}).items() if k.startswith("长江现货")
+    )
+    if should_update_spot or need_backfill:
+        spot_items = fetch_100ppi_spot(today, prev_spot_map)
+        ccmn_items = fetch_ccmn_spot(today)
+        if ccmn_items:
+            seen_names = {it["name"] for it in spot_items}
+            for it in ccmn_items:
+                if it["name"] not in seen_names:
+                    spot_items.append(it)
+        if spot_items:
+            for it in spot_items:
+                old_it = prev_spot_map.get(it["name"], {})
+                same_day = old_it.get("date") == it.get("date")
+                if slot == "open":
+                    it["open"] = it["avg"]
+                    if same_day and isinstance(old_it.get("close"), (int, float)):
+                        it["close"] = old_it["close"]
+                elif slot == "close":
+                    it["close"] = it["avg"]
+                    if same_day and isinstance(old_it.get("open"), (int, float)):
+                        it["open"] = old_it["open"]
+                    else:
+                        it["open"] = it["avg"]
+                it["slot"] = slot
+            store["spot"] = spot_items
+        else:
+            print(f"[{today}] 现货本次未抓到新数据，保留上一批")
+    else:
+        print(f"[{today}] 当前为午盘时段({slot})，现货保持开盘/上次报价不变")
 
     # 3. 国内金属期货主力（上期所，元/吨）
     futures_items = fetch_sina_futures(today)
@@ -644,6 +671,12 @@ def main():
     with open("futures_history.json", "w", encoding="utf-8") as f_hist:
         json.dump(futures_history, f_hist, ensure_ascii=False, separators=(",", ":"))
     print(f"[{today}] 已写入 futures_history.json，共 {len(futures_history_items)} 个品种")
+
+    # 8. 国内金属现货近 1 年历史（spot_history.json）
+    spot_hist_items = update_spot_history(today, store["spot"], spot_hist_data, slot, need_backfill)
+    with open("spot_history.json", "w", encoding="utf-8") as f_sh:
+        json.dump({"updated": today, "items": spot_hist_items}, f_sh, ensure_ascii=False, separators=(",", ":"))
+    print(f"[{today}] 已写入 spot_history.json，共 {len(spot_hist_items)} 个品种")
 
     with open("data.json", "w", encoding="utf-8") as f:
         json.dump(store, f, ensure_ascii=False, indent=2)
@@ -948,6 +981,158 @@ def fetch_domestic_futures_history_1y(today_iso):
             result[name] = []
     return result
 
+def get_run_slot(today_iso):
+    run_event = os.environ.get("RUN_EVENT", "").strip()
+    run_schedule = os.environ.get("RUN_SCHEDULE", "").strip()
+    if run_schedule == "5 1 * * 1-5":
+        return "open", True
+    if run_schedule == "30 3 * * 1-5":
+        return "midday", False
+    if run_schedule == "5 7 * * 1-5":
+        return "close", True
+    bjt_now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
+    hour_min = bjt_now.hour * 60 + bjt_now.minute
+    if run_event == "workflow_dispatch":
+        return ("open" if hour_min < 12 * 60 else "close"), True
+    if hour_min < 10 * 60 + 30:
+        return "open", True
+    if hour_min < 13 * 60 + 30:
+        return "midday", False
+    return "close", True
+
+
+def load_spot_history(today_iso):
+    try:
+        with open("spot_history.json", "r", encoding="utf-8") as f:
+            data = json.load(f)
+            if isinstance(data, dict) and isinstance(data.get("items"), dict):
+                return data
+    except (FileNotFoundError, ValueError):
+        pass
+    return {"updated": today_iso, "items": {}}
+
+
+def _fetch_ccmn_history_date(vmid, date_str):
+    base = "https://m.ccmn.cn/mhangqing/"
+    url = base + "getPriceListAndDateTime"
+    headers = {
+        **HEADERS,
+        "Referer": base + "mcjxh/",
+        "X-Requested-With": "XMLHttpRequest",
+        "Accept": "application/json, text/javascript, */*; q=0.01",
+    }
+    try:
+        r = requests.post(url, headers=headers, data={"marketVmid": vmid, "publishDate": date_str}, timeout=10)
+        if r.status_code != 200:
+            return date_str, []
+        payload = r.json()
+        if not isinstance(payload, dict) or payload.get("success") is False:
+            return date_str, []
+        body = payload.get("body")
+        rows = body.get("priceList") if isinstance(body, dict) else None
+        if not isinstance(rows, list) or not rows:
+            return date_str, []
+        return date_str, parse_ccmn_price_list(rows, date_str)
+    except Exception:
+        return date_str, []
+
+
+def backfill_ccmn_spot_history_1y(today_iso, items_map):
+    base = "https://m.ccmn.cn/mhangqing/"
+    try:
+        page = requests.get(base + "mcjxh/", headers=HEADERS, timeout=15)
+        page.raise_for_status()
+        field = BeautifulSoup(page.content, "html.parser").select_one("input#marketVmid")
+        vmid = (field.get("value") or "").strip() if field else ""
+        if not vmid:
+            print("现货历史回填失败：缺少 marketVmid")
+            return items_map
+    except Exception as e:
+        print(f"现货历史回填页面请求失败: {e}")
+        return items_map
+
+    existing_dates = set()
+    for k, arr in items_map.items():
+        if k.startswith("长江现货") and isinstance(arr, list):
+            for rec in arr:
+                if isinstance(rec, dict) and rec.get("d"):
+                    existing_dates.add(rec["d"])
+
+    today_dt = datetime.date.fromisoformat(today_iso)
+    weekdays = []
+    for i in range(1, 366):
+        d = today_dt - datetime.timedelta(days=i)
+        if d.weekday() < 5:
+            ds = d.isoformat()
+            if ds not in existing_dates:
+                weekdays.append(ds)
+
+    print(f"[{today_iso}] 开始回填长江现货近1年历史，待查工作日 {len(weekdays)} 天")
+    added = 0
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        futs = [ex.submit(_fetch_ccmn_history_date, vmid, ds) for ds in weekdays]
+        for fut in as_completed(futs):
+            ds, rows = fut.result()
+            for row in rows:
+                qdate = row.get("date") or ds
+                if not qdate:
+                    continue
+                name = row["name"]
+                arr = items_map.setdefault(name, [])
+                if any(x.get("d") == qdate for x in arr):
+                    continue
+                arr.append({
+                    "d": qdate,
+                    "o": row["avg"],
+                    "c": row["avg"],
+                    "l": row["low"],
+                    "h": row["high"],
+                    "avg": row["avg"],
+                })
+                added += 1
+    print(f"[{today_iso}] 长江现货历史回填完成，新增记录 {added} 条")
+    return items_map
+
+
+def update_spot_history(today_iso, spot_items, spot_hist_data, slot, need_backfill):
+    items_map = spot_hist_data.get("items", {})
+    if need_backfill:
+        items_map = backfill_ccmn_spot_history_1y(today_iso, items_map)
+
+    for it in spot_items:
+        if not isinstance(it, dict) or not it.get("name") or not isinstance(it.get("avg"), (int, float)):
+            continue
+        name = it["name"]
+        qdate = it.get("date") or today_iso
+        arr = items_map.setdefault(name, [])
+        existing = next((x for x in arr if x.get("d") == qdate), None)
+        if existing:
+            if slot == "open":
+                existing["o"] = it["avg"]
+            elif slot == "close":
+                existing["c"] = it["avg"]
+            existing["l"] = min(existing.get("l", it["low"]), it["low"])
+            existing["h"] = max(existing.get("h", it["high"]), it["high"])
+            existing["avg"] = it["avg"]
+        else:
+            arr.append({
+                "d": qdate,
+                "o": it.get("open", it["avg"]),
+                "c": it.get("close", it["avg"]),
+                "l": it["low"],
+                "h": it["high"],
+                "avg": it["avg"],
+            })
+
+    cutoff = (datetime.date.fromisoformat(today_iso) - datetime.timedelta(days=365)).isoformat()
+    cleaned = {}
+    for name, arr in items_map.items():
+        dedup = {}
+        for x in arr:
+            if isinstance(x, dict) and x.get("d") and x["d"] >= cutoff:
+                dedup[x["d"]] = x
+        cleaned[name] = [dedup[d] for d in sorted(dedup.keys())][-260:]
+    return cleaned
 
 if __name__ == "__main__":
     main()
